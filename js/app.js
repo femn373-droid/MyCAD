@@ -43,6 +43,7 @@ const HINTS = {
   paper: 'ドラッグで用紙枠（印刷範囲）を移動',
   erase: '消したい図形をクリック → 確認して削除（ロックしたレイヤーは対象外）',
 };
+const T_DRAW = ['wall', 'line', 'wire', 'dim', 'text'];
 const PRI = { end: 0, center: 0, int: 1, mid: 2, near: 3, grid: 4 };
 
 const clone = o => JSON.parse(JSON.stringify(o));
@@ -114,7 +115,7 @@ const st = {
   place: { kind: null, rot: 0, rotUser: 0, flip: false, label: '', w: 0,
     lockId: null, hover: null, attached: false, d1: undefined, d2: undefined },
   placePick: true, colFit: true, colSize: 120,
-  lineStyle: 'thin', wireType: 'ceiling', wallL: 60, wallR: 60, color: '', drawLayer: '', wireR: 4,
+  lineStyle: 'thin', wireType: 'ceiling', wallL: 60, wallR: 60, color: '', drawLayer: '', wireR: 4, wireCount: 2,
   wallMark: false,
 };
 const undoStack = [], redoStack = [];
@@ -502,9 +503,41 @@ function wirePath(c, pts, r) {
   const z = pts[pts.length - 1];
   c.lineTo(z.x, z.y);
 }
+// 先に描いた配線と交差する点（後から描いた配線をそこで切る）。端点どうしのつながりは除く
+function wireGaps(e, S) {
+  const idx = e.id != null ? doc.entities.indexOf(e) : doc.entities.length;
+  const near = 2 * S, out = [];
+  for (let k = 0; k < idx; k++) {
+    const o = doc.entities[k];
+    if (o.type !== 'wire' || o === e || !isVisible(o) || o.pts.length < 2) continue;
+    const ends = [e.pts[0], e.pts[e.pts.length - 1], o.pts[0], o.pts[o.pts.length - 1]];
+    for (let i = 0; i < e.pts.length - 1; i++)
+      for (let j = 0; j < o.pts.length - 1; j++) {
+        const q = segInter(e.pts[i], e.pts[i + 1], o.pts[j], o.pts[j + 1]);
+        if (q && ends.every(p => dist(p, q) > near)) out.push(q);
+      }
+  }
+  return out;
+}
 function drawWire(c, e, g) {
   const S = g.S;
   if (e.pts.length < 2) return;
+  const gaps = wireGaps(e, S);
+  if (gaps.length) {
+    c.save();
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of e.pts) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+    const m = 10 * S, R = 1.2 * S;
+    c.beginPath();
+    c.rect(x0 - m, y0 - m, x1 - x0 + 2 * m, y1 - y0 + 2 * m);
+    for (const q of gaps) { c.moveTo(q.x + R, q.y); c.arc(q.x, q.y, R, 0, Math.PI * 2); }
+    c.clip('evenodd');
+    drawWireBody(c, e, g);
+    c.restore();
+  } else drawWireBody(c, e, g);
+}
+function drawWireBody(c, e, g) {
+  const S = g.S;
   c.lineWidth = g.L(0.3);
   c.setLineDash((WIRE_DASH[e.wtype] || []).map(v => v * S));
   c.beginPath();
@@ -661,7 +694,7 @@ function drawPreview(c, g) {
       }
       break;
     case 'wire':
-      if (st.pts.length) drawWire(c, { wtype: st.wireType, count: 2, r: st.wireR, pts: [...st.pts, p] }, g);
+      if (st.pts.length) drawWire(c, { type: 'wire', wtype: st.wireType, count: st.wireCount, r: st.wireR, pts: [...st.pts, p] }, g);
       break;
     case 'dim':
       if (st.pts.length === 1) {
@@ -863,6 +896,7 @@ function setTool(t, kind) {
     Object.assign(st.place, { kind, rotUser: 0, rot: 0, flip: false, label: d.label || '', w: d.w || 0, lockId: keepLock, hover: null });
   } else st.place.lockId = null;
   if (t !== 'select') st.sel = null;
+  showTab('props');
   updateToolUI(); refreshProps(); updateCursor(); updateStatus(); render();
 }
 function toolClick(p) {
@@ -922,7 +956,7 @@ function finishWire() {
   const pts = st.pts.filter((p, i, a) => i === 0 || dist(p, a[i - 1]) > 1e-6);
   if (pts.length >= 2) {
     pushUndo();
-    addEntity({ type: 'wire', layer: 'elec', wtype: st.wireType, count: 2, r: st.wireR, pts });
+    addEntity({ type: 'wire', layer: 'elec', wtype: st.wireType, count: st.wireCount, r: st.wireR, pts });
     changed();
   }
   st.pts = [];
@@ -1057,6 +1091,7 @@ function selectPress(screen) {
   }
   const h = hitTest(st.raw, tol);
   st.sel = h ? h.id : null;
+  if (h) showTab('props');
   st.vsel = null;
   if (h) {
     const s = snapAt(st.raw, { exclude: h.id });
@@ -1241,9 +1276,40 @@ function colorRow(e, set) {
   return row('色', el('div', { class: 'inline' }, pick, reset));
 }
 
+function showTab(name) {
+  document.querySelectorAll('#side [data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('#side [data-panel]').forEach(p => { p.hidden = p.dataset.panel !== name; });
+}
+// 描く道具を選んでいるときの設定（色・描く先は共通）
+function toolProps(box, title) {
+  const T = { wall: '壁', line: '線', wire: '配線', dim: '寸法', text: '文字' };
+  title.textContent = `描く設定: ${T[st.tool]}`;
+  if (st.tool === 'wall') {
+    box.append(row('左の厚さ', numBox(st.wallL, v => { st.wallL = Math.max(0, v); render(); }, { step: 5, min: 0 })));
+    box.append(row('右の厚さ', numBox(st.wallR, v => { st.wallR = Math.max(0, v); render(); }, { step: 5, min: 0 })));
+    box.append(el('div', { class: 'empty' }, '壁芯から、描く方向に向かって左・右の厚さ (mm)'));
+  }
+  if (st.tool === 'line') box.append(row('線種', selectBox(LINE_STYLES, st.lineStyle, v => { st.lineStyle = v; render(); })));
+  if (st.tool === 'wire') {
+    box.append(row('種類', selectBox(WIRE_TYPES, st.wireType, v => { st.wireType = v; render(); })));
+    box.append(row('電線本数', numBox(st.wireCount, v => { st.wireCount = Math.max(1, Math.round(v)); render(); }, { min: 1, max: 9, step: 1 })));
+    box.append(row('角の丸み', numBox(st.wireR, v => { st.wireR = Math.max(0, v); render(); }, { min: 0, step: 1, title: '用紙上の半径 mm' })));
+    box.append(el('div', { class: 'empty' }, '先に描いた配線と交わる所は、後から描いた配線が切れて表示されます'));
+  }
+  box.append(el('hr', { class: 'sep' }));
+  const colSel = selectBox(COLORS, Object.prototype.hasOwnProperty.call(COLORS, st.color) ? st.color : '', v => { st.color = v; refreshProps(); });
+  const pick = el('input', { type: 'color', title: '好きな色' });
+  pick.value = st.color || '#1a1a1a';
+  pick.addEventListener('change', () => { st.color = pick.value; refreshProps(); });
+  box.append(row('色', el('div', { class: 'inline' }, colSel, pick)));
+  const layers = { '': '自動' };
+  for (const L of doc.layers) layers[L.id] = L.name;
+  box.append(row('描く先', selectBox(layers, st.drawLayer, v => { st.drawLayer = v; })));
+}
 function refreshProps() {
   const box = $('#props'), title = $('#propsTitle');
   box.textContent = '';
+  if (T_DRAW.includes(st.tool)) { toolProps(box, title); return; }
   if (st.tool === 'sym') {
     const d = SYM[st.place.kind];
     title.textContent = `配置: ${d.name}`;
@@ -1348,13 +1414,6 @@ function refreshLayers() {
     box.append(el('div', { class: 'layer' }, vis, col, el('span', { class: 'name' }, L.name), up, down, lock));
   });
   box.append(el('div', { class: 'empty' }, '上にあるレイヤーほど手前に描かれます'));
-  const sel = $('#drawLayer');
-  if (sel) {
-    const v = st.drawLayer;
-    sel.textContent = '';
-    sel.append(el('option', { value: '' }, '自動'), ...doc.layers.map(L => el('option', { value: L.id }, L.name)));
-    sel.value = v;
-  }
 }
 function refreshSettings() {
   $('#setTitle').value = doc.meta.title || '';
@@ -1531,16 +1590,7 @@ html,body{margin:0;padding:0}img{display:block;width:${pw}mm;height:${ph - 0.5}m
 
 /* ---------- 起動 ---------- */
 function init() {
-  $('#lineStyle').append(...Object.entries(LINE_STYLES).map(([v, t]) => el('option', { value: v }, t)));
-  $('#wireType').append(...Object.entries(WIRE_TYPES).map(([v, t]) => el('option', { value: v }, t)));
-  $('#drawColor').append(...Object.entries(COLORS).map(([v, t]) => el('option', { value: v, style: v ? `color:${v}` : '' }, (v ? '■ ' : '') + t)));
-  $('#lineStyle').addEventListener('change', ev => { st.lineStyle = ev.target.value; setTool('line'); });
-  $('#wireType').addEventListener('change', ev => { st.wireType = ev.target.value; setTool('wire'); });
-  $('#drawColor').addEventListener('change', ev => { st.color = ev.target.value; ev.target.style.color = st.color || ''; });
-  $('#drawLayer').addEventListener('change', ev => { st.drawLayer = ev.target.value; });
-  $('#wallL').value = st.wallL; $('#wallR').value = st.wallR;
-  $('#wallL').addEventListener('change', ev => { st.wallL = Math.max(0, +ev.target.value || 0); setTool('wall'); });
-  $('#wallR').addEventListener('change', ev => { st.wallR = Math.max(0, +ev.target.value || 0); setTool('wall'); });
+  document.querySelectorAll('#side [data-tab]').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
   document.querySelectorAll('[data-tool]').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
   const acts = { new: newDrawing, open: openFile, save: () => save(false), saveas: () => save(true),
     print: printDoc, undo, redo, fit };

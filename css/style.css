@@ -84,3 +84,12 @@ input.num { width: 56px; }
 .prop input[type=color] { width: 44px; height: 24px; padding: 1px; }
 .prop input[type=checkbox] { width: auto; justify-self: start; }
 #cv.panning { cursor: grabbing; }
+
+.tabs { display: flex; gap: 2px; margin: -2px -4px 10px; border-bottom: 1px solid var(--line); }
+.tabs button { flex: 1; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 6px 2px; color: var(--muted); }
+.tabs button.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.prop .sub { color: var(--muted); font-size: 11px; }
+hr.sep { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
+button:disabled { opacity: .35; cursor: default; }
+.prop .inline select { flex: 1; min-width: 0; }
+.prop .inline input[type=color] { flex: none; width: 36px; }
