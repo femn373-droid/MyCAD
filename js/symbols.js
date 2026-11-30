@@ -24,14 +24,14 @@ window.SYMBOLS = {
              label: '', labels: ['', 'BS', 'CS', '分配', '直列'], labelPos: { x: 0, y: 3.6 }, labelSize: 2 },
   tel:     { name: '電話・LAN', group: '配線器具', cat: 'elec', unit: 'paper', wall: true, wallOff: 2.1, hit: 2.4, wallMark: 2,
              label: '', labels: ['', 'LAN', 'T', 'TEL'], labelPos: { x: 0, y: 3.6 }, labelSize: 2 },
-  intercom: { name: 'インターホン', group: '配線器具', cat: 'elec', unit: 'paper', wall: true, wallOff: 2.1, hit: 2.6,
+  intercom: { name: 'インターホン', group: '配線器具', cat: 'elec', unit: 'paper', wall: true, wallOff: 2.1, hit: 2.4, wallMark: 2,
              label: '親', labels: ['親', '子', '玄関子', 'TV親', 'TV子'], labelPos: { x: 0, y: 4 }, labelSize: 2 },
   // 照明
   light:   { name: '照明', group: '照明', cat: 'elec', unit: 'paper', hit: 2.8,
              label: 'CL', labels: ['', 'CL', 'CH', 'P', 'R', 'N', 'WP', 'S'],
              labelPos: { x: 0, y: 0 }, labelSize: 1.7 },
-  downlight: { name: 'ダウンライト', group: '照明', cat: 'elec', unit: 'paper', hit: 2,
-             label: '', labels: ['', 'DL', 'S', 'WP', '調光'], labelPos: { x: 0, y: 3.2 }, labelSize: 2 },
+  downlight: { name: 'ダウンライト', group: '照明', cat: 'elec', unit: 'paper', hit: 2.6,
+             label: '', labels: ['', 'DL', 'S', 'WP', '調光'], labelPos: { x: 0, y: 3.6 }, labelSize: 2 },
   baselight: { name: 'ベースライト', group: '照明', cat: 'elec', unit: 'world', w: 1250,
              label: '', labels: ['', '20W', '40W', '40W×2', '110W', 'LED'], labelPos: { x: 0, y: 2.6 }, labelSize: 2 },
   bracket: { name: 'ブラケット', group: '照明', cat: 'elec', unit: 'paper', wall: true, wallOff: 2, hit: 2.3,
@@ -141,22 +141,25 @@ window.drawSymbolShape = function (c, e, g) {
       upright(() => window.fillTextSafe(c, 'Wh', 0, 0.1, 1.7, 'bold'));
       break;
 
-    case 'outlet200':   // 200V：刃を横向きに描いて 100V と区別する
+    case 'outlet200':   // 200V：横に並んだ短い2本線＋下に接地のマーク
       circle(2); fillBgStroke(0.25);
-      c.beginPath(); seg(-1.1, -0.7, 1.1, -0.7); seg(-1.1, 0.7, 1.1, 0.7); c.stroke();
+      c.beginPath(); seg(-1.15, -0.55, -0.35, -0.55); seg(0.35, -0.55, 1.15, -0.55); c.stroke();
+      c.lineWidth = Lw(0.2); c.beginPath();
+      seg(0, 0, 0, 0.55); seg(-0.75, 0.55, 0.75, 0.55); seg(-0.48, 0.9, 0.48, 0.9); seg(-0.22, 1.25, 0.22, 1.25);
+      c.stroke();
       break;
     case 'tel':
       circle(2); fillBgStroke(0.25);
       circle(0.9); c.fillStyle = fg; c.fill();
       break;
-    case 'intercom':
-      c.beginPath(); c.rect(-2, -2, 4, 4); fillBgStroke(0.25);
-      circle(1.1); c.lineWidth = Lw(0.2); c.stroke();
-      c.beginPath(); seg(-1.1, 0, 1.1, 0); c.stroke();
+    case 'intercom':   // 丸に小文字の t
+      circle(2); fillBgStroke(0.25);
+      c.fillStyle = fg; c.textAlign = 'center'; c.textBaseline = 'middle';
+      upright(() => window.fillTextSafe(c, 't', 0, 0.15, 2.6));
       break;
-    case 'downlight':
-      circle(1.6); fillBgStroke(0.25);
-      circle(0.45); c.fillStyle = fg; c.fill();
+    case 'downlight':   // 真ん中の広い二重丸
+      circle(2.2); fillBgStroke(0.25);
+      circle(1.45); c.stroke();
       break;
     case 'baselight': {   // 長さは実寸、幅は用紙寸法
       const w = e.w || 1250, h = 0.9 * P;
