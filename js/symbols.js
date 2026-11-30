@@ -141,11 +141,13 @@ window.drawSymbolShape = function (c, e, g) {
       upright(() => window.fillTextSafe(c, 'Wh', 0, 0.1, 1.7, 'bold'));
       break;
 
-    case 'outlet200':   // 200V：横に並んだ短い2本線＋下に接地のマーク
+    case 'outlet200':   // 200V：横に並んだ短い2本線＋下に逆U字（接地極を簡略化したもの）
       circle(2); fillBgStroke(0.25);
       c.beginPath(); seg(-1.15, -0.55, -0.35, -0.55); seg(0.35, -0.55, 1.15, -0.55); c.stroke();
-      c.lineWidth = Lw(0.2); c.beginPath();
-      seg(0, 0, 0, 0.55); seg(-0.75, 0.55, 0.75, 0.55); seg(-0.48, 0.9, 0.48, 0.9); seg(-0.22, 1.25, 0.22, 1.25);
+      c.beginPath();
+      c.moveTo(-0.45, 1.25); c.lineTo(-0.45, 0.75);
+      c.arc(0, 0.75, 0.45, Math.PI, Math.PI * 2);
+      c.lineTo(0.45, 1.25);
       c.stroke();
       break;
     case 'tel':
