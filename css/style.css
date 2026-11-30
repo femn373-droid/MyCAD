@@ -93,3 +93,12 @@ hr.sep { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
 button:disabled { opacity: .35; cursor: default; }
 .prop .inline select { flex: 1; min-width: 0; }
 .prop .inline input[type=color] { flex: none; width: 36px; }
+table.tally { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 6px; }
+table.tally th, table.tally td { border-bottom: 1px solid var(--line); padding: 3px 4px; text-align: left; }
+table.tally th { color: var(--muted); font-weight: 600; }
+table.tally td.num { text-align: right; font-variant-numeric: tabular-nums; }
+#side h3 + table.tally { margin-top: 0; }
+.tabs button { white-space: nowrap; font-size: 12px; }
+#side { width: 290px; }
+#palette { width: 168px; }
+.pal button span { font-size: 10.5px; white-space: nowrap; letter-spacing: -.02em; }

@@ -150,7 +150,7 @@ function redo() {
   doc = JSON.parse(redoStack.pop());
   afterDocLoad(false);
 }
-function changed() { scheduleAutosave(); refreshProps(); render(); }
+function changed() { scheduleAutosave(); refreshProps(); refreshTally(); render(); }
 function addEntity(e) {
   e.id = doc.nextId++;
   if (st.drawLayer && doc.layers.some(L => L.id === st.drawLayer)) e.layer = st.drawLayer;
@@ -374,7 +374,7 @@ function placeCursor(def) {
   }
   if (w) {
     const A = attachTo(w, st.raw);
-    const off = def.unit === 'paper' ? A.d2 + (def.wallOff || 0) * doc.scale : 0;
+    const off = symOffset(def, A);
     st.cur = { x: A.q.x + A.n.x * off, y: A.q.y + A.n.y * off };
     st.snap = { x: A.q.x, y: A.q.y, type: A.type };
     P.rot = normDeg(deg(A.rot) + P.rotUser);
@@ -832,10 +832,17 @@ function panBy(dx, dy) {
 }
 
 /* ---------- 当たり判定 ---------- */
+// 壁に付けたとき、壁芯から記号の基準点までの距離
+function symOffset(def, A) {
+  if (def.unit === 'paper') return A.d2 + (def.wallOff || 0) * doc.scale;
+  return def.faceMount ? A.d2 : 0;
+}
 function symExtents(e) {   // 実寸記号のローカル範囲
   const d = SYM[e.kind], m = doc.scale;
   const w = e.w || d.w, d1 = e.d1 ?? m, d2 = e.d2 ?? m;
   if (e.kind === 'door') return { x0: -w / 2, x1: w / 2, y0: -d1, y1: d2 + w };
+  if (e.kind === 'baselight') return { x0: -w / 2, x1: w / 2, y0: -m, y1: m };
+  if (e.kind === 'aircon') return { x0: -w / 2, x1: w / 2, y0: 0, y1: 2.6 * m };
   return { x0: -w / 2, x1: w / 2, y0: -d1, y1: d2 };
 }
 function entDist(e, p) {
@@ -1128,7 +1135,7 @@ function dragMove() {
       const w = nearestWall(st.raw, 20);
       if (w) {
         const A = attachTo(w, st.raw);
-        const off = def.unit === 'paper' ? A.d2 + (def.wallOff || 0) * doc.scale : 0;
+        const off = symOffset(def, A);
         const nx = A.q.x + A.n.x * off, ny = A.q.y + A.n.y * off;
         if (!d.moved && Math.abs(nx - e.x) < 1e-6 && Math.abs(ny - e.y) < 1e-6) return;
         markMoved(d);
@@ -1276,9 +1283,59 @@ function colorRow(e, set) {
   return row('色', el('div', { class: 'inline' }, pick, reset));
 }
 
+/* ---------- 集計（器具の拾い出し） ---------- */
+function tally() {
+  const rows = new Map();
+  for (const e of doc.entities) {
+    if (e.type !== 'sym') continue;
+    const d = SYM[e.kind];
+    if (!d || d.cat !== 'elec') continue;
+    const key = [d.name, e.label || '', e.wallMark ? '壁付き' : '', e.model || ''].join('\t');
+    rows.set(key, (rows.get(key) || 0) + 1);
+  }
+  const wires = new Map();
+  for (const e of doc.entities) {
+    if (e.type !== 'wire') continue;
+    let len = 0;
+    for (let i = 0; i < e.pts.length - 1; i++) len += dist(e.pts[i], e.pts[i + 1]);
+    const key = [WIRE_TYPES[e.wtype] || e.wtype, (e.count || 2) + '本'].join('\t');
+    wires.set(key, (wires.get(key) || 0) + len);
+  }
+  return { rows: [...rows].sort(), wires: [...wires].sort() };
+}
+function refreshTally() {
+  const box = $('#tally');
+  if (!box || box.closest('[data-panel]').hidden) return;
+  box.textContent = '';
+  const { rows, wires } = tally();
+  if (!rows.length && !wires.length) { box.append(el('div', { class: 'empty' }, '電気の記号や配線を置くと、ここに数が出ます')); return; }
+  const tbl = el('table', { class: 'tally' }, el('tr', {}, el('th', {}, '器具'), el('th', {}, '傍記'), el('th', {}, '品番'), el('th', {}, '数')));
+  for (const [k, n] of rows) {
+    const [name, label, wm, model] = k.split('\t');
+    tbl.append(el('tr', {}, el('td', {}, name + (wm ? '（壁付き）' : '')), el('td', {}, label), el('td', {}, model), el('td', { class: 'num' }, String(n))));
+  }
+  box.append(tbl);
+  if (wires.length) {
+    const t2 = el('table', { class: 'tally' }, el('tr', {}, el('th', {}, '配線'), el('th', {}, '本数'), el('th', {}, '図上の長さ')));
+    for (const [k, len] of wires) {
+      const [type, cnt] = k.split('\t');
+      t2.append(el('tr', {}, el('td', {}, type), el('td', {}, cnt), el('td', { class: 'num' }, (len / 1000).toFixed(1) + ' m')));
+    }
+    box.append(el('h3', {}, '配線'), t2);
+    box.append(el('div', { class: 'empty' }, '長さは図面上の水平距離です。立ち上がり・余長は含みません'));
+  }
+  const copy = el('button', { type: 'button', onclick: () => {
+    const lines = ['器具\t傍記\t壁付き\t品番\t数', ...rows.map(([k, n]) => k + '\t' + n)];
+    if (wires.length) lines.push('', '配線\t本数\t長さ(m)', ...wires.map(([k, l]) => k + '\t' + (l / 1000).toFixed(1)));
+    const txt = lines.join('\n');
+    (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(() => toast('コピーしました（Excel に貼り付けできます）'), () => prompt('コピーしてください', txt));
+  } }, '表をコピー');
+  box.append(el('div', { style: 'margin-top:8px' }, copy));
+}
 function showTab(name) {
   document.querySelectorAll('#side [data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('#side [data-panel]').forEach(p => { p.hidden = p.dataset.panel !== name; });
+  if (name === 'tally') refreshTally();
 }
 // 描く道具を選んでいるときの設定（色・描く先は共通）
 function toolProps(box, title) {
@@ -1325,7 +1382,7 @@ function refreshProps() {
     if (d.column) {
       box.append(row('壁厚に合わせる', el('input', { type: 'checkbox', checked: st.colFit, onchange: ev => { st.colFit = ev.target.checked; render(); } })));
       box.append(row('寸法 mm', numBox(st.colSize, v => { st.colSize = v; render(); }, { step: 5, min: 30 })));
-    } else if (d.w) box.append(row('幅 mm', numBox(st.place.w, v => { st.place.w = v; render(); }, { step: 10, min: 100 })));
+    } else if (d.w) box.append(row(d.cat === 'elec' ? '長さ mm' : '幅 mm', numBox(st.place.w, v => { st.place.w = v; render(); }, { step: 10, min: 100 })));
     box.append(el('div', { class: 'empty' }, 'R:90°回転　F:反転　Ctrl押下中:スナップ無効'));
     return;
   }
@@ -1378,7 +1435,7 @@ function refreshProps() {
       if (d.column) {
         box.append(row('幅 mm', numBox(e.w, v => { pushUndo(); e.w = v; e.fit = false; changed(); }, { step: 5, min: 30 })));
         box.append(row('奥行 mm', numBox((e.d1 || 0) + (e.d2 || 0), v => { pushUndo(); e.d1 = e.d2 = v / 2; e.fit = false; changed(); }, { step: 5, min: 30 })));
-      } else if (d.w) box.append(row('幅 mm', numBox(e.w || d.w, v => set('w', v), { step: 10, min: 100 })));
+      } else if (d.w) box.append(row(d.cat === 'elec' ? '長さ mm' : '幅 mm', numBox(e.w || d.w, v => set('w', v), { step: 10, min: 100 })));
       box.append(row('回転°', numBox(Math.round(e.rot || 0), v => set('rot', normDeg(v)), { step: 90 })));
       box.append(row('反転', el('input', { type: 'checkbox', checked: !!e.flip, onchange: ev => set('flip', ev.target.checked) })));
       if (d.cat === 'elec') {
@@ -1461,6 +1518,11 @@ function symIcon(kind) {
       x.fillStyle = '#222'; x.textAlign = 'center'; x.textBaseline = 'middle';
       fillTextSafe(x, d.label, 0, 0, d.labelSize);
     }
+  } else if (d.cat === 'elec') {   // 実寸の電気記号（ベースライト・エアコン）
+    const k = 30 / d.w, P = 3.2 / k;
+    if (kind === 'aircon') x.translate(0, -4);
+    x.scale(k, k);
+    window.drawSymbolShape(x, { kind, w: d.w }, { fg: '#222', bg: '#fff', Lw: w => Math.max(w * P, 1 / k), P });
   } else if (d.column) {
     const k = 0.15;
     x.scale(k, k);
@@ -1480,9 +1542,13 @@ function symIcon(kind) {
   return c;
 }
 function buildPalette() {
+  const pal = $('#palette');
+  pal.textContent = '';
+  const groups = {};
   for (const [kind, d] of Object.entries(SYM)) {
-    const b = el('button', { type: 'button', title: d.name, 'data-kind': kind, onclick: () => setTool('sym', kind) }, symIcon(kind), el('span', {}, d.name));
-    $(d.cat === 'arch' ? '#palArch' : '#palElec').append(b);
+    const gname = d.group || (d.cat === 'arch' ? '建物' : '電気');
+    if (!groups[gname]) { groups[gname] = el('div', { class: 'pal' }); pal.append(el('h3', {}, gname), groups[gname]); }
+    groups[gname].append(el('button', { type: 'button', title: d.name, 'data-kind': kind, onclick: () => setTool('sym', kind) }, symIcon(kind), el('span', {}, d.name)));
   }
 }
 

@@ -6,32 +6,59 @@
  *   wall: true    … 壁線に近づけると壁の向きに合わせて回転・吸着する
  *   wallOff       … 壁に吸着したとき、壁から部屋側へずらす量（用紙mm）
  *   wallMark      … 「壁付き」の印（背面の塗り）を付けられる記号の半径
+ *   faceMount     … 実寸記号を壁の仕上げ面（部屋側）に付ける
  * 記号のローカル座標： -y 側が壁、+y 側が部屋側
  */
 window.SYMBOLS = {
-  outlet:  { name: 'コンセント', cat: 'elec', unit: 'paper', wall: true, wallOff: 2.1, hit: 2.4, wallMark: 2,
-             label: '2', labels: ['', '1', '2', '3', 'E', 'ET', '2E', 'EET', 'WP', '20A', 'EV'],
+  // 配線器具
+  outlet:  { name: 'コンセント', group: '配線器具', cat: 'elec', unit: 'paper', wall: true, wallOff: 2.1, hit: 2.4, wallMark: 2,
+             label: '2', labels: ['', '1', '2', '3', '4', 'E', 'ET', '2E', '2ET', 'EET', 'WP', 'WPE', 'WPET', '20A', '20AE', 'EL', 'LK', 'T', 'H', 'EV'],
              labelPos: { x: 0, y: 3.8 }, labelSize: 2 },
-  switch:  { name: 'スイッチ', cat: 'elec', unit: 'paper', wall: true, wallOff: 1.2, hit: 1.6,
-             label: '', labels: ['', '2', '3', '4', 'H', 'L', 'P', 'D', 'A', 'R'],
+  outlet200: { name: '200Vコンセント', group: '配線器具', cat: 'elec', unit: 'paper', wall: true, wallOff: 2.1, hit: 2.4, wallMark: 2,
+             label: 'E', labels: ['', 'E', 'ET', '20A', '20AE', '30A', 'IH', 'AC', 'EV', 'WP'],
+             labelPos: { x: 0, y: 3.8 }, labelSize: 2 },
+  switch:  { name: 'スイッチ', group: '配線器具', cat: 'elec', unit: 'paper', wall: true, wallOff: 1.2, hit: 1.6,
+             label: '', labels: ['', '2', '3', '4', 'H', 'L', 'P', 'D', 'A', 'R', 'T', 'WP', 'RAS', '2P', '3H', '4H'],
              labelPos: { x: 0, y: 2.4 }, labelSize: 2 },
-  light:   { name: '照明', cat: 'elec', unit: 'paper', hit: 2.8,
-             label: 'CL', labels: ['', 'CL', 'DL', 'CH', 'P', 'R', 'N', 'WP'],
+  tv:      { name: 'テレビ端子', group: '配線器具', cat: 'elec', unit: 'paper', wall: true, wallOff: 2.1, hit: 2.4, wallMark: 2,
+             label: '', labels: ['', 'BS', 'CS', '分配', '直列'], labelPos: { x: 0, y: 3.6 }, labelSize: 2 },
+  tel:     { name: '電話・LAN', group: '配線器具', cat: 'elec', unit: 'paper', wall: true, wallOff: 2.1, hit: 2.4, wallMark: 2,
+             label: '', labels: ['', 'LAN', 'T', 'TEL'], labelPos: { x: 0, y: 3.6 }, labelSize: 2 },
+  intercom: { name: 'インターホン', group: '配線器具', cat: 'elec', unit: 'paper', wall: true, wallOff: 2.1, hit: 2.6,
+             label: '親', labels: ['親', '子', '玄関子', 'TV親', 'TV子'], labelPos: { x: 0, y: 4 }, labelSize: 2 },
+  // 照明
+  light:   { name: '照明', group: '照明', cat: 'elec', unit: 'paper', hit: 2.8,
+             label: 'CL', labels: ['', 'CL', 'CH', 'P', 'R', 'N', 'WP', 'S'],
              labelPos: { x: 0, y: 0 }, labelSize: 1.7 },
-  bracket: { name: 'ブラケット', cat: 'elec', unit: 'paper', wall: true, wallOff: 2, hit: 2.3,
+  downlight: { name: 'ダウンライト', group: '照明', cat: 'elec', unit: 'paper', hit: 2,
+             label: '', labels: ['', 'DL', 'S', 'WP', '調光'], labelPos: { x: 0, y: 3.2 }, labelSize: 2 },
+  baselight: { name: 'ベースライト', group: '照明', cat: 'elec', unit: 'world', w: 1250,
+             label: '', labels: ['', '20W', '40W', '40W×2', '110W', 'LED'], labelPos: { x: 0, y: 2.6 }, labelSize: 2 },
+  bracket: { name: 'ブラケット', group: '照明', cat: 'elec', unit: 'paper', wall: true, wallOff: 2, hit: 2.3,
+             label: '', labels: ['', 'WP', 'S'], labelPos: { x: 0, y: 3.4 }, labelSize: 2 },
+  // 防災・換気・空調
+  smoke:   { name: '煙感知器', group: '防災・換気・空調', cat: 'elec', unit: 'paper', hit: 2.4,
+             label: '', labels: ['', '連動'], labelPos: { x: 0, y: 3.6 }, labelSize: 2 },
+  heat:    { name: '熱感知器', group: '防災・換気・空調', cat: 'elec', unit: 'paper', hit: 2.4,
+             label: '', labels: ['', '連動'], labelPos: { x: 0, y: 3.6 }, labelSize: 2 },
+  fan:     { name: 'パイプファン', group: '防災・換気・空調', cat: 'elec', unit: 'paper', wall: true, wallOff: 2.6, hit: 2.8,
+             label: '', labels: ['', 'φ100', 'φ150', '24h'], labelPos: { x: 0, y: 3.8 }, labelSize: 2 },
+  fanCeil: { name: '天井扇', group: '防災・換気・空調', cat: 'elec', unit: 'paper', hit: 3,
+             label: '', labels: ['', '24h', '浴室乾燥'], labelPos: { x: 0, y: 4.2 }, labelSize: 2 },
+  vent:    { name: '自然給気口', group: '防災・換気・空調', cat: 'elec', unit: 'paper', wall: true, wallOff: 1.9, hit: 2.2,
+             label: '', labels: ['', 'φ100', 'φ150'], labelPos: { x: 0, y: 3.4 }, labelSize: 2 },
+  aircon:  { name: 'エアコン', group: '防災・換気・空調', cat: 'elec', unit: 'world', wall: true, faceMount: true, w: 800,
+             label: '', labels: ['', '2.2kW', '2.8kW', '4.0kW', '5.6kW', '200V'], labelPos: { x: 0, y: 4.4 }, labelSize: 2 },
+  // 盤
+  panel:   { name: '分電盤', group: '盤・計器', cat: 'elec', unit: 'paper', wall: true, wallOff: 1.6, hit: 3.4,
              label: '', labelPos: { x: 0, y: 3.4 }, labelSize: 2 },
-  fan:     { name: '換気扇', cat: 'elec', unit: 'paper', hit: 2.8,
-             label: '', labelPos: { x: 0, y: 3.6 }, labelSize: 2 },
-  tv:      { name: 'テレビ端子', cat: 'elec', unit: 'paper', wall: true, wallOff: 2.1, hit: 2.4, wallMark: 2,
-             label: '', labelPos: { x: 0, y: 3.6 }, labelSize: 2 },
-  panel:   { name: '分電盤', cat: 'elec', unit: 'paper', wall: true, wallOff: 1.6, hit: 3.4,
-             label: '', labelPos: { x: 0, y: 3.4 }, labelSize: 2 },
-  meter:   { name: '電力量計', cat: 'elec', unit: 'paper', wall: true, wallOff: 1.9, hit: 3,
+  meter:   { name: '電力量計', group: '盤・計器', cat: 'elec', unit: 'paper', wall: true, wallOff: 1.9, hit: 3,
              label: '', labelPos: { x: 0, y: 3.8 }, labelSize: 2 },
-  column:  { name: '柱', cat: 'arch', unit: 'world', wall: true, w: 120, column: true },
-  door:    { name: '片開き戸', cat: 'arch', unit: 'world', wall: true, w: 780 },
-  slide:   { name: '引違い戸', cat: 'arch', unit: 'world', wall: true, w: 1640 },
-  window:  { name: '引違い窓', cat: 'arch', unit: 'world', wall: true, w: 1640 },
+  // 建物
+  column:  { name: '柱', group: '建物', cat: 'arch', unit: 'world', wall: true, w: 120, column: true },
+  door:    { name: '片開き戸', group: '建物', cat: 'arch', unit: 'world', wall: true, w: 780 },
+  slide:   { name: '引違い戸', group: '建物', cat: 'arch', unit: 'world', wall: true, w: 1640 },
+  window:  { name: '引違い窓', group: '建物', cat: 'arch', unit: 'world', wall: true, w: 1640 },
 };
 
 /* 小さい文字でもにじまないよう、100px で描いてから縮小する */
@@ -56,6 +83,17 @@ window.drawSymbolShape = function (c, e, g) {
   const circle = r => { c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); };
   const seg = (x1, y1, x2, y2) => { c.moveTo(x1, y1); c.lineTo(x2, y2); };
   const fillBgStroke = lw => { c.fillStyle = bg; c.fill(); c.lineWidth = Lw(lw); c.stroke(); };
+  // 文字を逆さま・鏡文字にしない（横向きはそのまま）。(cx, cy) は回す中心
+  const upright = (fn, cx = 0, cy = 0) => {
+    c.save();
+    c.translate(cx, cy);
+    if (e.flip) c.scale(-1, 1);
+    const r = (((e.rot || 0) % 360) + 360) % 360;
+    if (r > 90 + 1e-6 && r < 270 - 1e-6) c.rotate(Math.PI);
+    c.translate(-cx, -cy);
+    fn();
+    c.restore();
+  };
   // 壁側（-y）を、直径の 1/4 の深さまで塗る
   const backFill = r => {
     c.beginPath(); c.arc(0, 0, r, Math.PI * 7 / 6, Math.PI * 11 / 6); c.closePath();
@@ -99,15 +137,61 @@ window.drawSymbolShape = function (c, e, g) {
       break;
     case 'meter':
       c.beginPath(); c.rect(-2.5, -1.75, 5, 3.5); fillBgStroke(0.3);
-      // 文字は逆さまにならないようにする（横向きはそのまま）
-      c.save();
-      if (e.flip) c.scale(-1, 1);
-      { const r = (((e.rot || 0) % 360) + 360) % 360; if (r > 90 + 1e-6 && r < 270 - 1e-6) c.rotate(Math.PI); }
       c.fillStyle = fg; c.textAlign = 'center'; c.textBaseline = 'middle';
-      window.fillTextSafe(c, 'Wh', 0, 0.1, 1.7, 'bold');
-      c.restore();
+      upright(() => window.fillTextSafe(c, 'Wh', 0, 0.1, 1.7, 'bold'));
       break;
 
+    case 'outlet200':   // 200V：刃を横向きに描いて 100V と区別する
+      circle(2); fillBgStroke(0.25);
+      c.beginPath(); seg(-1.1, -0.7, 1.1, -0.7); seg(-1.1, 0.7, 1.1, 0.7); c.stroke();
+      break;
+    case 'tel':
+      circle(2); fillBgStroke(0.25);
+      circle(0.9); c.fillStyle = fg; c.fill();
+      break;
+    case 'intercom':
+      c.beginPath(); c.rect(-2, -2, 4, 4); fillBgStroke(0.25);
+      circle(1.1); c.lineWidth = Lw(0.2); c.stroke();
+      c.beginPath(); seg(-1.1, 0, 1.1, 0); c.stroke();
+      break;
+    case 'downlight':
+      circle(1.6); fillBgStroke(0.25);
+      circle(0.45); c.fillStyle = fg; c.fill();
+      break;
+    case 'baselight': {   // 長さは実寸、幅は用紙寸法
+      const w = e.w || 1250, h = 0.9 * P;
+      c.beginPath(); c.rect(-w / 2, -h, w, h * 2); fillBgStroke(0.25);
+      c.beginPath(); c.arc(0, 0, 0.7 * P, 0, Math.PI * 2); c.fillStyle = bg; c.fill(); c.lineWidth = Lw(0.2); c.stroke();
+      break;
+    }
+    case 'smoke':
+      c.beginPath(); c.rect(-2, -2, 4, 4); fillBgStroke(0.25);
+      c.fillStyle = fg; c.textAlign = 'center'; c.textBaseline = 'middle';
+      upright(() => window.fillTextSafe(c, 'S', 0, 0.15, 2.6, 'bold'));
+      break;
+    case 'heat':
+      c.beginPath(); c.rect(-2, -2, 4, 4); fillBgStroke(0.25);
+      c.beginPath(); c.arc(0, -0.5, 1.3, 0, Math.PI); c.closePath(); c.lineWidth = Lw(0.2); c.stroke();
+      break;
+    case 'fanCeil':
+      c.beginPath(); c.rect(-2.6, -2.6, 5.2, 5.2); fillBgStroke(0.25);
+      c.beginPath();
+      c.ellipse(-0.9, 0, 0.9, 0.55, 0, 0, Math.PI * 2);
+      c.moveTo(1.8, 0);
+      c.ellipse(0.9, 0, 0.9, 0.55, 0, 0, Math.PI * 2);
+      c.lineWidth = Lw(0.2); c.stroke();
+      break;
+    case 'vent':
+      circle(1.7); fillBgStroke(0.25);
+      c.beginPath(); seg(-1.7, 0, 1.7, 0); seg(0, -1.7, 0, 1.7); c.lineWidth = Lw(0.18); c.stroke();
+      break;
+    case 'aircon': {   // 壁の仕上げ面から部屋側へ
+      const w = e.w || 800, h = 2.6 * P;
+      c.beginPath(); c.rect(-w / 2, 0, w, h); fillBgStroke(0.25);
+      c.fillStyle = fg; c.textAlign = 'center'; c.textBaseline = 'middle';
+      upright(() => window.fillTextSafe(c, 'AC', 0, h / 2, 1.8 * P, 'bold'), 0, h / 2);
+      break;
+    }
     case 'door': {
       const w = e.w || 780, d1 = e.d1 ?? 0.45 * P, d2 = e.d2 ?? 0.45 * P, pad = g.pad || 0;
       c.fillStyle = bg; c.fillRect(-w / 2, -d1 - pad, w, d1 + d2 + pad * 2);

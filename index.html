@@ -40,12 +40,7 @@
 </header>
 
 <main>
-  <aside id="palette">
-    <h3>電気</h3>
-    <div class="pal" id="palElec"></div>
-    <h3>建物</h3>
-    <div class="pal" id="palArch"></div>
-  </aside>
+  <aside id="palette"></aside>
 
   <div id="canvasWrap"><canvas id="cv" tabindex="0"></canvas></div>
 
@@ -53,6 +48,7 @@
     <nav class="tabs">
       <button type="button" data-tab="props" class="active">プロパティ</button>
       <button type="button" data-tab="layers">レイヤー</button>
+      <button type="button" data-tab="tally">集計</button>
       <button type="button" data-tab="settings">図面設定</button>
     </nav>
     <section data-panel="props">
@@ -61,6 +57,9 @@
     </section>
     <section data-panel="layers" hidden>
       <div id="layers"></div>
+    </section>
+    <section data-panel="tally" hidden>
+      <div id="tally"></div>
     </section>
     <section data-panel="settings" hidden>
       <label class="prop"><span>件名</span><input id="setTitle" type="text" placeholder="〇〇様邸 電気配線図"></label>
