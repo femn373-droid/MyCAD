@@ -82,7 +82,7 @@ function newDoc() {
   return {
     app: 'MyCAD', version: 2,
     meta: { title: '', author: '', date: today() },
-    scale: 50, grid: 910, snapDiv: 2, showCenter: true, printColor: true,
+    scale: 50, grid: 910, snapDiv: 2, showCenter: true, centerColor: '#2f7fd6', printColor: true,
     paper: { size: 'A3', landscape: true, x: 0, y: 0 },
     layers: clone(DEFAULT_LAYERS),
     entities: [], nextId: 1,
@@ -116,7 +116,7 @@ const st = {
     lockId: null, hover: null, attached: false, d1: undefined, d2: undefined },
   placePick: true, colFit: true, colSize: 120,
   lineStyle: 'thin', wireType: 'ceiling', wallL: 60, wallR: 60, color: '', drawLayer: '', wireR: 4, wireCount: 2,
-  wallMark: false,
+  wallMark: false, entry: false,
 };
 const undoStack = [], redoStack = [];
 let fileHandle = null;
@@ -392,6 +392,7 @@ function buildSym(p) {
   const e = { type: 'sym', layer: d.cat === 'arch' ? 'arch' : 'elec', kind: P.kind, x: p.x, y: p.y,
     rot: P.rot, flip: P.flip, label: P.label };
   if (d.wallMark && st.wallMark) e.wallMark = true;
+  if (isOpening(d) && st.entry) e.entry = true;
   if (d.column) {
     if (P.attached && st.colFit && P.d1 + P.d2 > 0) {
       e.fit = true; e.d1 = P.d1; e.d2 = P.d2; e.w = P.d1 + P.d2;
@@ -448,7 +449,7 @@ function drawWalls(c, walls, g, colorOverride) {
     c.lineWidth = g.L(0.1); c.lineCap = 'butt';
     c.setLineDash(CENTER_DASH.map(v => v * g.S));
     for (const [e] of polys) {
-      c.strokeStyle = colorOverride || colorFor(e, g);
+      c.strokeStyle = colorOverride || (g.mono ? '#000' : doc.centerColor || colorFor(e, g));
       c.beginPath(); c.moveTo(e.x1, e.y1); c.lineTo(e.x2, e.y2); c.stroke();
     }
   }
@@ -832,6 +833,7 @@ function panBy(dx, dy) {
 }
 
 /* ---------- 当たり判定 ---------- */
+const isOpening = d => d.cat === 'arch' && !d.column;   // 建具（出入り口の印を付けられる）
 // 壁に付けたとき、壁芯から記号の基準点までの距離
 function symOffset(def, A) {
   if (def.unit === 'paper') return A.d2 + (def.wallOff || 0) * doc.scale;
@@ -1270,12 +1272,24 @@ function numBox(value, onChange, attrs) {
   i.addEventListener('change', () => { const v = parseFloat(i.value); if (!isNaN(v)) onChange(v); });
   return i;
 }
+// 傍記の選択：候補をすべて並べるプルダウン（入力中の文字で絞り込まない）＋自由入力
 function labelBox(value, labels, onChange) {
-  const id = 'dl' + Math.random().toString(36).slice(2);
-  const i = textBox(value, onChange, { list: id });
-  const dl = el('datalist', { id });
-  for (const l of labels || []) dl.append(el('option', { value: l }));
-  return el('div', { class: 'inline' }, i, dl);
+  const OTHER = '\u0000other';
+  const list = [...(labels || [])];
+  if (value && !list.includes(value)) list.push(value);
+  const s = el('select', {});
+  s.append(el('option', { value: '' }, '（なし）'));
+  for (const l of list) s.append(el('option', { value: l }, l));
+  s.append(el('option', { value: OTHER }, 'その他（入力）…'));
+  s.value = value || '';
+  s.addEventListener('change', () => {
+    if (s.value !== OTHER) { onChange(s.value); return; }
+    const t = prompt('傍記を入力してください', value || '');
+    if (t == null) { s.value = value || ''; return; }
+    onChange(t.trim());
+    refreshProps();
+  });
+  return s;
 }
 function colorRow(e, set) {
   const L = layerOf(e);
@@ -1382,6 +1396,7 @@ function refreshProps() {
     }
     if (d.labelPos) box.append(row('傍記', labelBox(st.place.label, d.labels, v => { st.place.label = v; render(); })));
     if (d.wallMark) box.append(row('壁付き', el('input', { type: 'checkbox', checked: st.wallMark, title: '背面を塗って壁付きを表す', onchange: ev => { st.wallMark = ev.target.checked; render(); } })));
+    if (isOpening(d)) box.append(row('出入り口', el('input', { type: 'checkbox', checked: st.entry, title: '開口の中央に出入り口の印を付ける', onchange: ev => { st.entry = ev.target.checked; render(); } })));
     if (d.column) {
       box.append(row('壁厚に合わせる', el('input', { type: 'checkbox', checked: st.colFit, onchange: ev => { st.colFit = ev.target.checked; render(); } })));
       box.append(row('寸法 mm', numBox(st.colSize, v => { st.colSize = v; render(); }, { step: 5, min: 30 })));
@@ -1435,6 +1450,7 @@ function refreshProps() {
       title.textContent = d.name;
       if (d.labelPos) box.append(row('傍記', labelBox(e.label, d.labels, v => set('label', v))));
       if (d.wallMark) box.append(row('壁付き', el('input', { type: 'checkbox', checked: !!e.wallMark, onchange: ev => set('wallMark', ev.target.checked || undefined) })));
+      if (isOpening(d)) box.append(row('出入り口', el('input', { type: 'checkbox', checked: !!e.entry, onchange: ev => set('entry', ev.target.checked || undefined) })));
       if (d.column) {
         box.append(row('幅 mm', numBox(e.w, v => { pushUndo(); e.w = v; e.fit = false; changed(); }, { step: 5, min: 30 })));
         box.append(row('奥行 mm', numBox((e.d1 || 0) + (e.d2 || 0), v => { pushUndo(); e.d1 = e.d2 = v / 2; e.fit = false; changed(); }, { step: 5, min: 30 })));
@@ -1483,6 +1499,7 @@ function refreshSettings() {
   $('#setGrid').value = String(doc.grid);
   $('#setSnapDiv').value = String(doc.snapDiv || 2);
   $('#setCenter').value = doc.showCenter ? '1' : '0';
+  $('#setCenterColor').value = doc.centerColor || '#2f7fd6';
   $('#setPrintColor').value = doc.printColor ? '1' : '0';
   $('#setDate').value = doc.meta.date || '';
   $('#setAuthor').value = doc.meta.author || '';
@@ -1496,6 +1513,7 @@ function bindSettings() {
   on('#setGrid', v => { doc.grid = +v; });
   on('#setSnapDiv', v => { doc.snapDiv = +v; });
   on('#setCenter', v => { doc.showCenter = v === '1'; });
+  on('#setCenterColor', v => { doc.centerColor = v; });
   on('#setPrintColor', v => { doc.printColor = v === '1'; });
   on('#setDate', v => { doc.meta.date = v; });
   on('#setAuthor', v => { doc.meta.author = v; });

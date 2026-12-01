@@ -273,8 +273,19 @@ window.drawSymbolShape = function (c, e, g) {
       break;
     }
   }
-  // 壁付きの印
   const def = window.SYMBOLS[e.kind];
+  // 出入り口の印：開口の中央を壁に直交して通る線。両端に、互いに逆向きの片矢印
+  if (e.entry && def && def.cat === 'arch' && !def.column) {
+    const d1 = e.d1 ?? 0.6 * P, d2 = e.d2 ?? 0.6 * P;
+    const a = d2 + 3.2 * P, b = -d1 - 3.2 * P;
+    c.strokeStyle = fg; c.lineWidth = Lw(0.18); c.setLineDash([]);
+    c.beginPath();
+    seg(0, b, 0, a);
+    seg(0, a, 1.0 * P, a - 1.6 * P);
+    seg(0, b, -1.0 * P, b + 1.6 * P);
+    c.stroke();
+  }
+  // 壁付きの印
   if (def && def.wallMark && e.wallMark) {
     backFill(def.wallMark);
     circle(def.wallMark); c.lineWidth = Lw(0.25); c.stroke();
