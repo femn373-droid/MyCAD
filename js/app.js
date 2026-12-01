@@ -841,6 +841,8 @@ function symExtents(e) {   // 実寸記号のローカル範囲
   const d = SYM[e.kind], m = doc.scale;
   const w = e.w || d.w, d1 = e.d1 ?? m, d2 = e.d2 ?? m;
   if (e.kind === 'door') return { x0: -w / 2, x1: w / 2, y0: -d1, y1: d2 + w };
+  if (e.kind === 'slideIn') return { x0: -w / 2, x1: w * 1.5, y0: -d1, y1: d2 };
+  if (e.kind === 'slideOut') return { x0: -w / 2 - 0.05 * w, x1: w * 1.55, y0: -d1, y1: d2 + 1.2 * m };
   if (e.kind === 'baselight') return { x0: -w / 2, x1: w / 2, y0: -m, y1: m };
   if (e.kind === 'aircon') return { x0: -w / 2, x1: w / 2, y0: 0, y1: 5.2 * m };
   if (e.kind === 'vent') return { x0: -1.0 * m, x1: 1.0 * m, y0: -d1 - 2.6 * m, y1: d2 + 4.4 * m };
@@ -1539,6 +1541,7 @@ function symIcon(kind) {
   } else {
     const k = 30 / d.w, t = 0.1 * d.w;
     if (kind === 'door') x.translate(0, -12);
+    if (d.travel) x.translate(-9, 0);
     x.scale(k, k);
     x.strokeStyle = '#222'; x.lineWidth = 1 / k;
     x.beginPath();

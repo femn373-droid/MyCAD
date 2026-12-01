@@ -60,6 +60,8 @@ window.SYMBOLS = {
   column:  { name: '柱', group: '建物', cat: 'arch', unit: 'world', wall: true, w: 120, column: true },
   door:    { name: '片開き戸', group: '建物', cat: 'arch', unit: 'world', wall: true, w: 780 },
   slide:   { name: '引違い戸', group: '建物', cat: 'arch', unit: 'world', wall: true, w: 1640 },
+  slideIn: { name: '内引き戸', group: '建物', cat: 'arch', unit: 'world', wall: true, w: 780, travel: true },
+  slideOut: { name: '外引き戸', group: '建物', cat: 'arch', unit: 'world', wall: true, w: 800, travel: true },
   window:  { name: '引違い窓', group: '建物', cat: 'arch', unit: 'world', wall: true, w: 1640 },
 };
 
@@ -226,6 +228,27 @@ window.drawSymbolShape = function (c, e, g) {
       seg(-w / 2, mid - h * 0.15, w * 0.04, mid - h * 0.15);
       seg(-w * 0.04, mid + h * 0.15, w / 2, mid + h * 0.15);
       c.stroke();
+      break;
+    }
+    case 'slideIn': {   // 一本引き：戸は壁厚の中。開く側（+x）の壁の中へ引き込む
+      const w = e.w || 780, d1 = e.d1 ?? 0.75 * P, d2 = e.d2 ?? 0.75 * P, pad = g.pad || 0;
+      // 戸は芯線と重ならないよう、壁厚の中で部屋側（+y）へ少し寄せる
+      const mid = (d2 - d1) / 2 + Math.max(d1 + d2, 0.6 * P) * 0.22;
+      c.fillStyle = bg; c.fillRect(-w / 2, -d1 - pad, w, d1 + d2 + pad * 2);
+      c.lineWidth = Lw(0.18); c.beginPath(); seg(-w / 2, -d1, -w / 2, d2); seg(w / 2, -d1, w / 2, d2); c.stroke();
+      c.lineWidth = Lw(0.35); c.beginPath(); seg(-w / 2 - 0.02 * w, mid, w / 2 + 0.04 * w, mid); c.stroke();
+      c.save(); c.setLineDash([1.2 * P, 0.8 * P]); c.lineWidth = Lw(0.13);
+      c.beginPath(); seg(w / 2 + 0.04 * w, mid, w / 2 + w, mid); c.stroke(); c.restore();
+      break;
+    }
+    case 'slideOut': {   // アウトセット：戸は部屋側（+y）の壁の表面を、開く側（+x）へ滑る
+      const w = e.w || 800, d1 = e.d1 ?? 0.45 * P, d2 = e.d2 ?? 0.45 * P, pad = g.pad || 0;
+      const y = d2 + 0.7 * P, ov = 0.05 * w;
+      c.fillStyle = bg; c.fillRect(-w / 2, -d1 - pad, w, d1 + d2 + pad * 2);
+      c.lineWidth = Lw(0.18); c.beginPath(); seg(-w / 2, -d1, -w / 2, d2); seg(w / 2, -d1, w / 2, d2); c.stroke();
+      c.lineWidth = Lw(0.35); c.beginPath(); seg(-w / 2 - ov, y, w / 2 + ov, y); c.stroke();
+      c.save(); c.setLineDash([1.2 * P, 0.8 * P]); c.lineWidth = Lw(0.13);
+      c.beginPath(); seg(w / 2 + ov, y, w / 2 + w + ov, y); c.stroke(); c.restore();
       break;
     }
     case 'window': {
