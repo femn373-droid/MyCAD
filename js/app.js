@@ -666,7 +666,7 @@ function drawGrid(c) {
     for (let y = Math.floor(tl.y / step) * step; y <= br.y; y += step) { c.moveTo(tl.x, y); c.lineTo(br.x, y); }
     c.stroke();
   };
-  set(g / 2, 'rgba(60,90,140,.07)');
+  set(g / Math.max(2, doc.snapDiv || 2), 'rgba(60,90,140,.07)');   // 細かい線はスナップ間隔に合わせる
   set(g, 'rgba(60,90,140,.16)');
 }
 function drawPreview(c, g) {
