@@ -396,9 +396,9 @@ function buildSym(p) {
     if (P.attached && st.colFit && P.d1 + P.d2 > 0) {
       e.fit = true; e.d1 = P.d1; e.d2 = P.d2; e.w = P.d1 + P.d2;
     } else { e.w = st.colSize; e.d1 = e.d2 = st.colSize / 2; }
-  } else if (d.w) {
-    e.w = P.w || d.w;
-    if (P.attached) { e.d1 = P.d1; e.d2 = P.d2; }
+  } else {
+    if (d.w) e.w = P.w || d.w;
+    if (d.unit === 'world' && P.attached) { e.d1 = P.d1; e.d2 = P.d2; }
   }
   return e;
 }
@@ -842,7 +842,8 @@ function symExtents(e) {   // 実寸記号のローカル範囲
   const w = e.w || d.w, d1 = e.d1 ?? m, d2 = e.d2 ?? m;
   if (e.kind === 'door') return { x0: -w / 2, x1: w / 2, y0: -d1, y1: d2 + w };
   if (e.kind === 'baselight') return { x0: -w / 2, x1: w / 2, y0: -m, y1: m };
-  if (e.kind === 'aircon') return { x0: -w / 2, x1: w / 2, y0: 0, y1: 2.6 * m };
+  if (e.kind === 'aircon') return { x0: -w / 2, x1: w / 2, y0: 0, y1: 5.2 * m };
+  if (e.kind === 'vent') return { x0: -1.0 * m, x1: 1.0 * m, y0: -d1 - 2.6 * m, y1: d2 + 4.4 * m };
   return { x0: -w / 2, x1: w / 2, y0: -d1, y1: d2 };
 }
 function entDist(e, p) {
@@ -1518,6 +1519,12 @@ function symIcon(kind) {
       x.fillStyle = '#222'; x.textAlign = 'center'; x.textBaseline = 'middle';
       fillTextSafe(x, d.label, 0, 0, d.labelSize);
     }
+  } else if (d.through) {   // 壁を貫く記号（自然給気口）
+    const P = 3.2;
+    x.strokeStyle = '#222'; x.lineWidth = 1;
+    x.beginPath(); x.moveTo(-18, -4); x.lineTo(18, -4); x.moveTo(-18, 2); x.lineTo(18, 2); x.stroke();
+    x.translate(0, -1);
+    window.drawSymbolShape(x, { kind, d1: 3, d2: 3 }, { fg: '#222', bg: '#fff', Lw: w => Math.max(w * P, 1), P });
   } else if (d.cat === 'elec') {   // 実寸の電気記号（ベースライト・エアコン）
     const k = 30 / d.w, P = 3.2 / k;
     if (kind === 'aircon') x.translate(0, -4);
