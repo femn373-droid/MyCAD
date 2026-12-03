@@ -29,7 +29,7 @@ const DEFAULT_LAYERS = [
   { id: 'note', name: '文字', visible: true, locked: false, color: '#1a1a1a' },
 ];
 const HILITE = '#ff6d00';
-const SNAP_NAMES = { end: '端点', center: '中心', int: '交点', mid: '中点', near: '線上', grid: 'グリッド', ortho: '直交' };
+const SNAP_NAMES = { end: '端点', center: '中心', int: '交点', face: '面', mid: '中点', near: '線上', grid: 'グリッド', ortho: '直交' };
 const HINTS = {
   select: 'クリックで選択／ドラッグで移動／何もない所をドラッグで画面移動／端点ドラッグで変形／Delete:削除 R:回転 F:反転',
   wall: 'クリックで連続壁／数値+Enterで長さ指定／右クリック・Escで終了／厚さは描く方向に向かって左・右',
@@ -44,7 +44,7 @@ const HINTS = {
   erase: '消したい図形をクリック → 確認して削除（ロックしたレイヤーは対象外）',
 };
 const T_DRAW = ['wall', 'line', 'wire', 'dim', 'text'];
-const PRI = { end: 0, center: 0, int: 1, mid: 2, near: 3, grid: 4 };
+const PRI = { end: 0, center: 0, face: 0, int: 1, mid: 2, near: 3, grid: 4 };
 
 const clone = o => JSON.parse(JSON.stringify(o));
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -113,8 +113,9 @@ const st = {
   ortho: false, osnap: true, gsnap: true, shift: false, ctrl: false, space: false,
   input: '', sel: null, drag: null, pan: null, rdown: null,
   place: { kind: null, rot: 0, rotUser: 0, flip: false, label: '', w: 0,
-    lockId: null, hover: null, attached: false, d1: undefined, d2: undefined },
+    lockId: null, hover: null, attached: false, d1: undefined, d2: undefined, t1: null, t1Wall: null, span: null },
   placePick: true, colFit: true, colSize: 120,
+  openMode: 'size', openOff: 0,   // 建具の幅の決め方：size=寸法指定 / ends=両端を指定 / fit=柱・壁の間に合わせる
   lineStyle: 'thin', wireType: 'ceiling', wallL: 60, wallR: 60, color: '', drawLayer: '', wireR: 4, wireCount: 2,
   wallMark: false, entry: false,
 };
@@ -249,6 +250,7 @@ function attachTo(w, raw) {
   let t = (raw.x - a.x) * u.x + (raw.y - a.y) * u.y;
   let type = 'near';
   const cands = [[0, 'end'], [len, 'end'], [len / 2, 'mid']];
+  for (const [s0, s1] of wallStops(w)) for (const f of [s0, s1]) if (f > 1e-6 && f < len - 1e-6) cands.push([f, 'face']);
   for (const e of doc.entities) {
     if (e.id === w.id || (e.type !== 'wall' && e.type !== 'line') || !isVisible(e)) continue;
     const q = segInter(w.a, w.b, { x: e.x1, y: e.y1 }, { x: e.x2, y: e.y2 });
@@ -266,8 +268,54 @@ function attachTo(w, raw) {
   const nR = { x: -u.y, y: u.x };
   const side = (raw.x - q.x) * nR.x + (raw.y - q.y) * nR.y >= 0 ? 1 : -1;
   const n = { x: nR.x * side, y: nR.y * side };
-  return { q, n, type, rot: Math.atan2(-n.x, n.y),
+  return { q, n, t, type, rot: Math.atan2(-n.x, n.y),
     d2: side > 0 ? w.tr : w.tl, d1: side > 0 ? w.tl : w.tr };
+}
+// 壁に沿って、開口を置けない区間（交わる壁・柱）を壁芯上の位置 t の範囲で返す
+function wallStops(w) {
+  const { a, u, len } = w, T = Math.max(w.tl, w.tr, 1);
+  const out = [];
+  const tOf = q => (q.x - a.x) * u.x + (q.y - a.y) * u.y;
+  for (const e of doc.entities) {
+    if (e.id === w.id || !isVisible(e)) continue;
+    if (e.type === 'wall') {
+      const o = wallSeg(e);
+      if (!o) continue;
+      const X = lineInter(a, u, o.a, o.u);
+      if (!X) continue;
+      const so = (X.x - o.a.x) * o.u.x + (X.y - o.a.y) * o.u.y, tx = tOf(X);
+      const To = Math.max(o.tl, o.tr, 1);
+      if (so < -T - 1 || so > o.len + T + 1 || tx < -To - 1 || tx > len + To + 1) continue;
+      const nR = { x: -o.u.y, y: o.u.x };
+      const fl = lineInter(a, u, { x: o.a.x - nR.x * o.tl, y: o.a.y - nR.y * o.tl }, o.u);
+      const fr = lineInter(a, u, { x: o.a.x + nR.x * o.tr, y: o.a.y + nR.y * o.tr }, o.u);
+      if (!fl || !fr) continue;
+      const t0 = tOf(fl), t1 = tOf(fr);
+      out.push([Math.min(t0, t1), Math.max(t0, t1)]);
+    } else if (e.type === 'sym' && SYM[e.kind] && SYM[e.kind].column) {
+      const cw = e.w || 120, d1 = e.d1 ?? cw / 2, d2 = e.d2 ?? cw / 2;
+      const r = rad(e.rot || 0), c = Math.cos(r), sn = Math.sin(r), f = e.flip ? -1 : 1;
+      const pts = [[-cw / 2, -d1], [cw / 2, -d1], [cw / 2, d2], [-cw / 2, d2]].map(([x, y]) => {
+        x *= f; return { x: e.x + c * x - sn * y, y: e.y + sn * x + c * y };
+      });
+      const ts = pts.map(tOf);
+      const ns = pts.map(q => (q.x - a.x) * -u.y + (q.y - a.y) * u.x);
+      if (Math.max(...ns) < -w.tl - 1 || Math.min(...ns) > w.tr + 1) continue;   // 壁の厚みと重ならない柱は無視
+      if (Math.max(...ts) < -1 || Math.min(...ts) > len + 1) continue;
+      out.push([Math.min(...ts), Math.max(...ts)]);
+    }
+  }
+  return out;
+}
+// 位置 t を含む、柱・壁に挟まれたすき間 [lo, hi]
+function wallGap(w, t) {
+  let lo = 0, hi = w.len;
+  for (const [s0, s1] of wallStops(w)) {
+    if (s1 <= t + 1e-6) lo = Math.max(lo, s1);
+    else if (s0 >= t - 1e-6) hi = Math.min(hi, s0);
+    else return null;   // 柱や壁の中
+  }
+  return hi - lo > 1 ? [lo, hi] : null;
 }
 // 壁の輪郭（4点）。端がほかの壁 1 本とつながっていれば留め（マイター）で角を作る
 function wallPoly(e, walls) {
@@ -372,6 +420,8 @@ function placeCursor(def) {
     } else if (st.placePick) P.hover = nearestWall(st.raw, 10);
     else if (!st.ctrl) w = nearestWall(st.raw, 20);
   }
+  P.span = null;
+  if (w && P.t1 != null && P.t1Wall !== w.id) P.t1 = null;
   if (w) {
     const A = attachTo(w, st.raw);
     const off = symOffset(def, A);
@@ -379,7 +429,25 @@ function placeCursor(def) {
     st.snap = { x: A.q.x, y: A.q.y, type: A.type };
     P.rot = normDeg(deg(A.rot) + P.rotUser);
     P.attached = true; P.d1 = A.d1; P.d2 = A.d2;
+    // 両端指定・柱間合わせ：幅と中心を決め直す
+    const mode = openMode(def);
+    let rng = null;
+    if (mode === 'ends' && P.t1 != null) rng = [Math.min(P.t1, A.t), Math.max(P.t1, A.t)];
+    else if (mode === 'fit') {
+      const tr = (st.raw.x - w.a.x) * w.u.x + (st.raw.y - w.a.y) * w.u.y;
+      rng = wallGap(w, Math.max(0, Math.min(w.len, tr)));
+    }
+    if (rng) {
+      const o = st.openOff || 0, width = rng[1] - rng[0] - 2 * o, tc = (rng[0] + rng[1]) / 2;
+      const q = { x: w.a.x + w.u.x * tc, y: w.a.y + w.u.y * tc };
+      st.cur = { x: q.x + A.n.x * off, y: q.y + A.n.y * off };
+      P.span = { w: width, ok: width >= 50, q0: { x: w.a.x + w.u.x * (rng[0] + o), y: w.a.y + w.u.y * (rng[0] + o) },
+        q1: { x: w.a.x + w.u.x * (rng[1] - o), y: w.a.y + w.u.y * (rng[1] - o) } };
+      if (mode === 'fit') st.snap = { x: q.x, y: q.y, type: 'mid' };
+    }
+    P.wallT = A.t; P.wallId = w.id;
   } else {
+    P.t1 = null;
     const s = st.ctrl ? { x: st.raw.x, y: st.raw.y, type: null } : snapAt(st.raw, {});
     st.snap = s; st.cur = { x: s.x, y: s.y };
     P.rot = normDeg(P.rotUser);
@@ -399,6 +467,7 @@ function buildSym(p) {
     } else { e.w = st.colSize; e.d1 = e.d2 = st.colSize / 2; }
   } else {
     if (d.w) e.w = P.w || d.w;
+    if (P.span && P.span.ok) e.w = Math.round(P.span.w);
     if (d.unit === 'world' && P.attached) { e.d1 = P.d1; e.d2 = P.d2; }
   }
   return e;
@@ -721,6 +790,18 @@ function drawPreview(c, g) {
         c.stroke();
         c.restore();
       }
+      const P = st.place, mode = openMode(SYM[P.kind]);
+      if (mode !== 'size' && P.attached) {
+        if (P.span) {   // 開口の範囲を示す
+          c.save(); c.strokeStyle = HILITE; c.lineWidth = 2 / g.px;
+          const n = { x: -(P.span.q1.y - P.span.q0.y), y: P.span.q1.x - P.span.q0.x }, nl = Math.hypot(n.x, n.y) || 1;
+          const k = 10 / g.px / nl;
+          for (const q of [P.span.q0, P.span.q1]) { c.beginPath(); c.moveTo(q.x - n.x * k, q.y - n.y * k); c.lineTo(q.x + n.x * k, q.y + n.y * k); c.stroke(); }
+          c.restore();
+          if (P.span.ok) drawSym(c, buildSym(p), g, col);
+        }
+        break;
+      }
       drawSym(c, buildSym(p), g, col);
       break;
     }
@@ -738,7 +819,7 @@ function drawSnapMarker() {
   ctx.stroke();
   ctx.strokeStyle = '#e8710a'; ctx.lineWidth = 1.6; ctx.beginPath();
   switch (s.type) {
-    case 'end': ctx.rect(p.x - r, p.y - r, r * 2, r * 2); break;
+    case 'end': case 'face': ctx.rect(p.x - r, p.y - r, r * 2, r * 2); break;
     case 'center': ctx.arc(p.x, p.y, r, 0, Math.PI * 2); break;
     case 'int': ctx.moveTo(p.x - r, p.y - r); ctx.lineTo(p.x + r, p.y + r); ctx.moveTo(p.x + r, p.y - r); ctx.lineTo(p.x - r, p.y + r); break;
     case 'mid': ctx.moveTo(p.x, p.y - r); ctx.lineTo(p.x + r, p.y + r * 0.8); ctx.lineTo(p.x - r, p.y + r * 0.8); ctx.closePath(); break;
@@ -834,6 +915,7 @@ function panBy(dx, dy) {
 
 /* ---------- 当たり判定 ---------- */
 const isOpening = d => d.cat === 'arch' && !d.column;   // 建具（出入り口の印を付けられる）
+const openMode = d => (d && isOpening(d) ? st.openMode : 'size');
 // 壁に付けたとき、壁芯から記号の基準点までの距離
 function symOffset(def, A) {
   if (def.unit === 'paper') return A.d2 + (def.wallOff || 0) * doc.scale;
@@ -905,7 +987,7 @@ function setTool(t, kind) {
   if (t === 'sym') {
     const d = SYM[kind];
     const keepLock = wasSym && d.wall ? st.place.lockId : null;   // 同じ壁に続けて別の記号を付けられる
-    Object.assign(st.place, { kind, rotUser: 0, rot: 0, flip: false, label: d.label || '', w: d.w || 0, lockId: keepLock, hover: null });
+    Object.assign(st.place, { kind, rotUser: 0, rot: 0, flip: false, label: d.label || '', w: d.w || 0, lockId: keepLock, hover: null, t1: null, span: null });
   } else st.place.lockId = null;
   if (t !== 'select') st.sel = null;
   showTab('props');
@@ -956,8 +1038,18 @@ function toolClick(p) {
         refreshProps();
         break;
       }
+      const mode = openMode(d);
+      if (mode !== 'size') {
+        if (!P.attached) { toast('建具を付ける壁の上でクリックしてください'); break; }
+        if (mode === 'ends' && P.t1 == null) {   // 1点目
+          P.t1 = P.wallT; P.t1Wall = P.wallId;
+          break;
+        }
+        if (!P.span || !P.span.ok) { toast(mode === 'fit' ? '柱や壁に挟まれた区間が見つかりません' : '幅が狭すぎます'); P.t1 = null; break; }
+      }
       pushUndo();
       addEntity(buildSym(p));
+      P.t1 = null;
       changed();
       break;
     }
@@ -977,6 +1069,7 @@ function finishWire() {
 function finishOrCancel() {
   if (st.tool === 'wire' && st.pts.length) finishWire();
   else if (st.pts.length) st.pts = [];
+  else if (st.tool === 'sym' && st.place.t1 != null) { st.place.t1 = null; updateCursor(); }
   else if (st.tool === 'sym' && st.place.lockId != null) { st.place.lockId = null; refreshProps(); updateCursor(); }
   else if (st.tool !== 'select') { setTool('select'); return; }
   else { st.sel = null; refreshProps(); }
@@ -986,6 +1079,7 @@ function finishOrCancel() {
 function escape() {
   if (st.input) st.input = '';
   else if (st.pts.length) st.pts = [];
+  else if (st.tool === 'sym' && st.place.t1 != null) { st.place.t1 = null; updateCursor(); }
   else if (st.tool === 'sym' && st.place.lockId != null) { st.place.lockId = null; refreshProps(); updateCursor(); }
   else if (st.tool !== 'select') { setTool('select'); return; }
   else { st.sel = null; refreshProps(); }
@@ -1226,6 +1320,11 @@ function hintFor() {
   if (st.tool !== 'sym') return HINTS[st.tool] || '';
   const d = SYM[st.place.kind];
   if (!d.wall) return HINTS.symFree + '／Ctrl押下中はスナップ無効';
+  const mode = openMode(d);
+  if (mode === 'ends' && (st.place.lockId != null || !st.placePick))
+    return st.place.t1 == null ? '建具の片端（柱の面など）をクリック／オフセットはプロパティで指定' : 'もう片端をクリック（カーソルのある側が部屋側）／右クリック・Escで1点目を取り消し';
+  if (mode === 'fit' && (st.place.lockId != null || !st.placePick))
+    return '柱・壁に挟まれた区間にカーソルを合わせてクリック（カーソルのある側が部屋側）';
   if (st.place.lockId != null) return HINTS.symLocked;
   return st.placePick ? HINTS.symPick : HINTS.symFree;
 }
@@ -1400,6 +1499,12 @@ function refreshProps() {
     if (d.column) {
       box.append(row('壁厚に合わせる', el('input', { type: 'checkbox', checked: st.colFit, onchange: ev => { st.colFit = ev.target.checked; render(); } })));
       box.append(row('寸法 mm', numBox(st.colSize, v => { st.colSize = v; render(); }, { step: 5, min: 30 })));
+    } else if (isOpening(d)) {
+      box.append(row('幅の決め方', selectBox({ size: '寸法を指定', ends: '両端を指定', fit: '柱・壁の間に合わせる' }, st.openMode,
+        v => { st.openMode = v; st.place.t1 = null; refreshProps(); updateCursor(); updateStatus(); render(); })));
+      if (st.openMode === 'size') box.append(row('幅 mm', numBox(st.place.w, v => { st.place.w = v; render(); }, { step: 10, min: 100 })));
+      else box.append(row('オフセット', numBox(st.openOff, v => { st.openOff = Math.max(0, v); updateCursor(); render(); }, { step: 5, min: 0 })),
+        el('div', { class: 'empty' }, '両端それぞれ、柱や壁の面からこの寸法（mm）だけ内側を建具の端にします'));
     } else if (d.w) box.append(row(d.cat === 'elec' ? '長さ mm' : '幅 mm', numBox(st.place.w, v => { st.place.w = v; render(); }, { step: 10, min: 100 })));
     box.append(el('div', { class: 'empty' }, 'R:90°回転　F:反転　Ctrl押下中:スナップ無効'));
     return;
