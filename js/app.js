@@ -78,11 +78,13 @@ function lineInter(p, d, q, e) {   // 無限直線どうしの交点
 }
 
 /* ---------- 図面データ ---------- */
+// 配線器具の大きさ（図面設定の倍率）。他の記号は 1
+const symK = d => (d && d.group === '配線器具' ? (doc.devSize || 1) : 1);
 function newDoc() {
   return {
     app: 'MyCAD', version: 2,
     meta: { title: '', author: '', date: today() },
-    scale: 50, grid: 910, snapDiv: 2, showCenter: true, centerColor: '#2f7fd6', printColor: true,
+    scale: 50, grid: 910, snapDiv: 2, showCenter: true, centerColor: '#2f7fd6', printColor: true, devSize: 0.7,
     paper: { size: 'A3', landscape: true, x: 0, y: 0 },
     layers: clone(DEFAULT_LAYERS),
     entities: [], nextId: 1,
@@ -101,7 +103,31 @@ function normalize(d) {
   out.nextId = Math.max(out.nextId || 1, ...out.entities.map(e => (e.id || 0) + 1), 1);
   for (const e of out.entities) if (e.id == null) e.id = out.nextId++;   // 番号のない図形に番号を振る
   out.version = 2;
+  if (d.devSize == null) refitDevices(out, 1);   // 大きさを変える前の図面：壁付きの配線器具を壁へ寄せ直す
   return out;
+}
+// 配線器具の大きさが from → 今の値に変わったとき、壁に付いている器具を新しい位置へ寄せる
+function refitDevices(D, from) {
+  const to = D.devSize || 1, S = D.scale || 50;
+  if (Math.abs(to - from) < 1e-9) return;
+  const walls = D.entities.filter(e => e.type === 'wall');
+  for (const e of D.entities) {
+    const def = e.type === 'sym' && SYM[e.kind];
+    if (!def || def.group !== '配線器具' || !def.wall || def.unit !== 'paper') continue;
+    const old = (def.wallOff || 0) * from * S, nw = (def.wallOff || 0) * to * S;
+    for (const wE of walls) {
+      const w = wallSeg(wE);
+      if (!w) continue;
+      const tt = (e.x - w.a.x) * w.u.x + (e.y - w.a.y) * w.u.y;
+      if (tt < -1 || tt > w.len + 1) continue;
+      const nd = (e.x - w.a.x) * -w.u.y + (e.y - w.a.y) * w.u.x;   // 右側が正
+      const face = nd >= 0 ? w.tr : w.tl, sg = nd >= 0 ? 1 : -1;
+      if (Math.abs(Math.abs(nd) - face - old) > 3) continue;
+      const mv = (nw - old) * sg;
+      e.x += -w.u.y * mv; e.y += w.u.x * mv;
+      break;
+    }
+  }
 }
 
 let doc = newDoc();
@@ -645,21 +671,23 @@ function drawSym(c, e, g, col) {
   c.translate(e.x, e.y);
   c.rotate(rad(e.rot || 0));
   if (e.flip) c.scale(-1, 1);
+  const k = symK(d);
   if (d.unit === 'paper') {
-    c.scale(g.S, g.S);
-    window.drawSymbolShape(c, e, { fg: col, bg: g.bg, Lw: g.Lp, P: 1 });
+    c.scale(g.S * k, g.S * k);
+    window.drawSymbolShape(c, e, { fg: col, bg: g.bg, Lw: w => g.Lp(w) / k, P: 1 });
   } else {
     window.drawSymbolShape(c, e, { fg: col, bg: g.bg, Lw: g.L, P: g.S, pad: g.L(0.3) * 1.6 });
   }
   c.restore();
   if (e.label && d.labelPos) {   // ラベルは常に正立させる
     const r = rad(e.rot || 0);
-    const lx = d.labelPos.x * g.S, ly = d.labelPos.y * g.S;
+    const lk = (d.labelSize || 2) * (1 - k) / 2;   // 文字を小さくした分、記号に寄せる
+    const lx = d.labelPos.x * k * g.S, ly = (d.labelPos.y * k + (d.labelPos.y > 0 ? lk : d.labelPos.y < 0 ? -lk : 0)) * g.S;
     const wx = e.x + lx * Math.cos(r) - ly * Math.sin(r);
     const wy = e.y + lx * Math.sin(r) + ly * Math.cos(r);
     c.save();
     c.fillStyle = col; c.textAlign = 'center'; c.textBaseline = 'middle';
-    fillTextSafe(c, e.label, wx, wy, (d.labelSize || 2) * g.S);
+    fillTextSafe(c, e.label, wx, wy, (d.labelSize || 2) * (1 + k) / 2 * g.S);
     c.restore();
   }
   if (g.screen && e.url) {   // 資料が紐づいている印
@@ -918,7 +946,7 @@ const isOpening = d => d.cat === 'arch' && !d.column;   // 建具（出入り口
 const openMode = d => (d && isOpening(d) ? st.openMode : 'size');
 // 壁に付けたとき、壁芯から記号の基準点までの距離
 function symOffset(def, A) {
-  if (def.unit === 'paper') return A.d2 + (def.wallOff || 0) * doc.scale;
+  if (def.unit === 'paper') return A.d2 + (def.wallOff || 0) * symK(def) * doc.scale;
   return def.faceMount ? A.d2 : 0;
 }
 function symExtents(e) {   // 実寸記号のローカル範囲
@@ -947,7 +975,7 @@ function entDist(e, p) {
     case 'sym': {
       const d = SYM[e.kind]; if (!d) return Infinity;
       const l = toLocal(e, p);
-      if (d.unit === 'paper') return Math.max(0, Math.hypot(l.x, l.y) - (d.hit || 2) * doc.scale);
+      if (d.unit === 'paper') return Math.max(0, Math.hypot(l.x, l.y) - (d.hit || 2) * symK(d) * doc.scale);
       const b = symExtents(e);
       const dx = Math.max(b.x0 - l.x, 0, l.x - b.x1), dy = Math.max(b.y0 - l.y, 0, l.y - b.y1);
       return Math.hypot(dx, dy);
@@ -1605,6 +1633,7 @@ function refreshSettings() {
   $('#setSnapDiv').value = String(doc.snapDiv || 2);
   $('#setCenter').value = doc.showCenter ? '1' : '0';
   $('#setCenterColor').value = doc.centerColor || '#2f7fd6';
+  $('#setDevSize').value = String(doc.devSize || 1);
   $('#setPrintColor').value = doc.printColor ? '1' : '0';
   $('#setDate').value = doc.meta.date || '';
   $('#setAuthor').value = doc.meta.author || '';
@@ -1619,6 +1648,7 @@ function bindSettings() {
   on('#setSnapDiv', v => { doc.snapDiv = +v; });
   on('#setCenter', v => { doc.showCenter = v === '1'; });
   on('#setCenterColor', v => { doc.centerColor = v; });
+  on('#setDevSize', v => { const from = doc.devSize || 1; doc.devSize = +v; refitDevices(doc, from); });
   on('#setPrintColor', v => { doc.printColor = v === '1'; });
   on('#setDate', v => { doc.meta.date = v; });
   on('#setAuthor', v => { doc.meta.author = v; });
