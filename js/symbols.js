@@ -28,6 +28,8 @@ window.SYMBOLS = {
              label: '親', labels: ['親', '子'], labelPos: { x: 0, y: 4 }, labelSize: 2 },
   remote:  { name: 'リモコン', group: '配線器具', cat: 'elec', unit: 'paper', wall: true, wallOff: 2.1, hit: 2.4,
              label: '', labels: ['乾燥', '床暖', '給湯'], labelPos: { x: 0, y: 3.8 }, labelSize: 2 },
+  // 複数の配線器具を一つのボックスにまとめたもの（パレットには出さない。items に中身）
+  set:     { name: '器具セット', group: '配線器具', cat: 'elec', unit: 'paper', wall: true, wallOff: 0, wallMark: 2, hidden: true },
   // 照明
   light:   { name: '照明', group: '照明', cat: 'elec', unit: 'paper', hit: 2.8,
              label: 'CL', labels: ['CL', 'PL', 'CH', 'P', 'R', 'N', 'WP', 'S'],

@@ -17,10 +17,15 @@ const LINE_STYLES = { thin: '細線', wall: '太線', dash: '破線', chain: '�
 const LINE_W = { thin: 0.18, wall: 0.5, dash: 0.18, chain: 0.18 };
 const LINE_DASH = { thin: [], wall: [], dash: [2, 1], chain: [4, 1, 0.5, 1] };
 const CENTER_DASH = [5, 1, 0.6, 1];
-const COLORS = {
-  '': 'レイヤー色', '#000000': '黒', '#d32f2f': '赤', '#0b57d0': '青', '#1b7f3a': '緑',
-  '#e8710a': '橙', '#8e24aa': '紫', '#795548': '茶', '#00838f': '青緑', '#757575': '灰',
-};
+// 色の一覧（白い紙で見やすい色だけ）
+const PALETTE = [
+  ['#1a1a1a', '黒'], ['#8a8a8a', '灰'],
+  ['#d32f2f', '赤'], ['#a31545', 'えんじ'], ['#e64a19', '朱'], ['#ef6c00', '橙'],
+  ['#0b57d0', '青'], ['#1a237e', '紺'], ['#2f7fd6', '明るい青'], ['#00838f', '青緑'],
+  ['#1b7f3a', '緑'], ['#1b5e20', '深緑'], ['#558b2f', '若草'],
+  ['#d81b60', 'ピンク'], ['#7b1fa2', '紫'], ['#795548', '茶'], ['#4e342e', 'こげ茶'],
+];
+const COLOR_ALIAS = { '#000000': '#1a1a1a', '#757575': '#8a8a8a', '#e8710a': '#ef6c00', '#8e24aa': '#7b1fa2' };
 const DEFAULT_LAYERS = [
   { id: 'under', name: '下絵', visible: true, locked: true, color: '#8a8a8a' },
   { id: 'arch', name: '建物', visible: true, locked: false, color: '#1a1a1a' },
@@ -399,7 +404,7 @@ function snapAt(p, opt = {}) {
     const near = [];
     for (const e of doc.entities) {
       if (!isVisible(e) || e.id === opt.exclude) continue;
-      if (e.type === 'sym') { take({ x: e.x, y: e.y }, 'center'); continue; }
+      if (e.type === 'sym') { for (const q of e.kind === 'set' ? setCenters(e) : [{ x: e.x, y: e.y }]) take(q, 'center'); continue; }
       for (const q of keyPts(e)) take(q, 'end');
       for (const [a, b] of segsOf(e)) {
         take({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, 'mid');
@@ -423,7 +428,7 @@ function basePoint() {
   return null;
 }
 function updateCursor() {
-  if (st.tool === 'sym') { placeCursor(SYM[st.place.kind]); return; }
+  if (st.tool === 'sym') { placeCursor(placeDef()); return; }
   let s = st.ctrl ? { x: st.raw.x, y: st.raw.y, type: null } : snapAt(st.raw, { exclude: st.drag && st.drag.id });
   const b = basePoint();
   if ((st.ortho || st.shift) && b) {
@@ -486,6 +491,12 @@ function buildSym(p) {
   const e = { type: 'sym', layer: d.cat === 'arch' ? 'arch' : 'elec', kind: P.kind, x: p.x, y: p.y,
     rot: P.rot, flip: P.flip, label: P.label };
   if (d.wallMark && st.wallMark) e.wallMark = true;
+  if (P.count > 1 && d.group === '配線器具') {   // 同じ器具をいくつかまとめて置く
+    e.kind = 'set';
+    e.items = Array.from({ length: P.count }, () => ({ kind: P.kind, label: P.label || '' }));
+    delete e.label;
+    return e;
+  }
   if (isOpening(d) && st.entry) e.entry = true;
   if (d.column) {
     if (P.attached && st.colFit && P.d1 + P.d2 > 0) {
@@ -664,9 +675,106 @@ function drawWireBody(c, e, g) {
     c.stroke();
   }
 }
+/* ---------- 器具セット ---------- */
+const isDevice = k => SYM[k] && SYM[k].group === '配線器具' && !SYM[k].hidden;
+const placeDef = () => (st.place.count > 1 && isDevice(st.place.kind) ? SYM.set : SYM[st.place.kind]);
+const devR = k => (k === 'switch' ? 0.9 : 2);          // 記号の半径（用紙mm）
+const devHalf = k => (SYM[k] && SYM[k].wallOff) || 2.1; // 壁の面から中心まで
+// 並べ方：stack=壁から直角に縦に積む（スイッチは 3 個まで 1 列、4 個からは 2 列）、row=壁に沿って横に並べる
+function setLayout(e) {
+  const items = (e.items || []).filter(it => SYM[it.kind]);
+  const allSw = items.length > 0 && items.every(it => it.kind === 'switch');
+  const arr = e.arr === 'stack' || e.arr === 'row' ? e.arr : (allSw ? 'stack' : 'row');
+  const cells = [];
+  if (!items.length) return { arr, cells };
+  if (arr === 'stack') {
+    const n = items.length, per = n <= 3 ? n : Math.ceil(n / 2), cols = Math.ceil(n / per);
+    const hs = Math.max(...items.map(it => devHalf(it.kind)));
+    const R = Math.max(...items.map(it => devR(it.kind)));
+    const pitch = 2 * R + (allSw ? 0.5 : 0.1);
+    items.forEach((it, i) => {
+      const cI = Math.floor(i / per), r = i % per;
+      cells.push({ it, x: (cI - (cols - 1) / 2) * pitch, y: hs + r * pitch, side: cI === 0 && cols > 1 ? -1 : 1, wallRow: r === 0 });
+    });
+  } else {
+    const gap = k => (k === 'switch' ? 0.5 : 0.05);
+    const ws = items.map(it => 2 * devR(it.kind) + gap(it.kind));
+    let x = -ws.reduce((a, b) => a + b, 0) / 2;
+    items.forEach((it, i) => { cells.push({ it, x: x + ws[i] / 2, y: devHalf(it.kind), side: 0, wallRow: true }); x += ws[i]; });
+  }
+  return { arr, cells };
+}
+function setBox(e) {   // 用紙mm（倍率をかける前）でのローカル範囲
+  const { cells } = setLayout(e);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const c of cells) {
+    const r = devR(c.it.kind);
+    x0 = Math.min(x0, c.x - r); x1 = Math.max(x1, c.x + r); y0 = Math.min(y0, c.y - r); y1 = Math.max(y1, c.y + r);
+  }
+  return cells.length ? { x0, x1, y0, y1 } : { x0: -1, x1: 1, y0: 0, y1: 2 };
+}
+// ボックスの大きさ（何個用か）。スイッチは 3 個で 1 個分、ほかの器具は 1 個ずつ
+function setGangs(e) {
+  if (e.kind !== 'set') return 1;
+  if (+e.box > 0) return +e.box;
+  const items = e.items || [];
+  const sw = items.filter(it => it.kind === 'switch').length;
+  return Math.max(1, Math.ceil(sw / 3) + items.length - sw);
+}
+function setCenters(e) {   // セットの中の各器具の中心（実寸座標）
+  const m = symK(SYM.set) * doc.scale, r = rad(e.rot || 0), cs = Math.cos(r), sn = Math.sin(r);
+  return setLayout(e).cells.map(cl => {
+    const x = (e.flip ? -cl.x : cl.x) * m, y = cl.y * m;
+    return { x: e.x + x * cs - y * sn, y: e.y + x * sn + y * cs };
+  });
+}
+function drawSet(c, e, g, col) {
+  const k = symK(SYM.set), S = g.S, { arr, cells } = setLayout(e);
+  c.save();
+  c.translate(e.x, e.y); c.rotate(rad(e.rot || 0)); if (e.flip) c.scale(-1, 1);
+  c.scale(S * k, S * k);
+  for (const cell of cells) {
+    const dk = SYM[cell.it.kind];
+    c.save(); c.translate(cell.x, cell.y);
+    window.drawSymbolShape(c, { kind: cell.it.kind, rot: e.rot, flip: e.flip, wallMark: !!(e.wallMark && dk.wallMark && cell.wallRow) },
+      { fg: col, bg: g.bg, Lw: w => g.Lp(w) / k, P: 1 });
+    c.restore();
+  }
+  c.restore();
+  const r = rad(e.rot || 0), size = 2 * (1 + k) / 2;
+  // 横並びの傍記は、重ならないように左右へ広げる
+  if (arr === 'row') {
+    const labs = cells.filter(cl => cl.it.label && SYM[cl.it.kind].labelPos);
+    labs.forEach(cl => { cl.lw = textWidth(cl.it.label, size) / k; cl.lx = cl.x; });
+    for (let i = 1; i < labs.length; i++) {
+      const a = labs[i - 1], b = labs[i], need = a.lx + a.lw / 2 + 0.6 + b.lw / 2;
+      if (b.lx < need) b.lx = need;
+    }
+    if (labs.length) {
+      const sh = (labs.reduce((t, cl) => t + cl.x, 0) - labs.reduce((t, cl) => t + cl.lx, 0)) / labs.length;
+      labs.forEach(cl => { cl.lx += sh; });
+    }
+  }
+  c.save(); c.fillStyle = col; c.textAlign = 'center'; c.textBaseline = 'middle';
+  for (const cell of cells) {
+    const dk = SYM[cell.it.kind], lab = cell.it.label;
+    if (!lab || !dk.labelPos) continue;
+    let lx, ly;
+    if (arr === 'stack') {   // 横に添える
+      const tw = textWidth(lab, size) / k;
+      const sd = cell.side || 1;
+      lx = cell.x + sd * (devR(cell.it.kind) + 0.6 + tw / 2); ly = cell.y;
+    } else { lx = cell.lx ?? cell.x; ly = cell.y + dk.labelPos.y - (1 - k) * 0.8; }   // 単体と同じく下に
+    if (e.flip) lx = -lx;
+    lx *= k * S; ly *= k * S;
+    fillTextSafe(c, lab, e.x + lx * Math.cos(r) - ly * Math.sin(r), e.y + lx * Math.sin(r) + ly * Math.cos(r), size * S);
+  }
+  c.restore();
+}
 function drawSym(c, e, g, col) {
   const d = SYM[e.kind];
   if (!d) return;
+  if (e.kind === 'set') { drawSet(c, e, g, col); return; }
   c.save();
   c.translate(e.x, e.y);
   c.rotate(rad(e.rot || 0));
@@ -975,6 +1083,11 @@ function entDist(e, p) {
     case 'sym': {
       const d = SYM[e.kind]; if (!d) return Infinity;
       const l = toLocal(e, p);
+      if (e.kind === 'set') {
+        const b = setBox(e), m = symK(d) * doc.scale;
+        const dx = Math.max(b.x0 * m - l.x, 0, l.x - b.x1 * m), dy = Math.max(b.y0 * m - l.y, 0, l.y - b.y1 * m);
+        return Math.hypot(dx, dy);
+      }
       if (d.unit === 'paper') return Math.max(0, Math.hypot(l.x, l.y) - (d.hit || 2) * symK(d) * doc.scale);
       const b = symExtents(e);
       const dx = Math.max(b.x0 - l.x, 0, l.x - b.x1), dy = Math.max(b.y0 - l.y, 0, l.y - b.y1);
@@ -1015,7 +1128,7 @@ function setTool(t, kind) {
   if (t === 'sym') {
     const d = SYM[kind];
     const keepLock = wasSym && d.wall ? st.place.lockId : null;   // 同じ壁に続けて別の記号を付けられる
-    Object.assign(st.place, { kind, rotUser: 0, rot: 0, flip: false, label: d.label || '', w: d.w || 0, lockId: keepLock, hover: null, t1: null, span: null });
+    Object.assign(st.place, { kind, rotUser: 0, rot: 0, flip: false, label: d.label || '', w: d.w || 0, lockId: keepLock, hover: null, t1: null, span: null, count: 1 });
   } else st.place.lockId = null;
   if (t !== 'select') st.sel = null;
   showTab('props');
@@ -1418,24 +1531,61 @@ function labelBox(value, labels, onChange) {
   });
   return s;
 }
+// 色のプルダウン（左に色見本）。layerName を渡すと先頭に「レイヤー色」（値は ''）を置く
+function colorDrop(value, onChange, layerName) {
+  value = (value || '').toLowerCase();
+  if (COLOR_ALIAS[value]) value = COLOR_ALIAS[value];
+  const wrap = el('span', { class: 'cdrop' });
+  const sw = el('span', { class: 'swatch' });
+  const sel = el('select', {});
+  const pick = el('input', { type: 'color', class: 'cpick', tabindex: '-1' });
+  if (layerName != null) sel.append(el('option', { value: '' }, `レイヤー色（${layerName}）`));
+  for (const [v, n] of PALETTE) { const o = el('option', { value: v }, n); o.style.color = v; sel.append(o); }
+  if (value && !PALETTE.some(([v]) => v === value)) { const o = el('option', { value }, 'その他 ' + value); o.style.color = value; sel.append(o); }
+  sel.append(el('option', { value: '*' }, 'その他の色…'));
+  sel.value = value;
+  const paint = v => { sw.style.background = v || 'transparent'; sw.classList.toggle('none', !v); };
+  paint(value);
+  sel.addEventListener('change', () => {
+    if (sel.value === '*') {
+      sel.value = value; pick.value = value || '#1a1a1a';
+      try { pick.showPicker(); } catch (_) { pick.click(); }
+      return;
+    }
+    paint(sel.value); onChange(sel.value);
+  });
+  pick.addEventListener('change', () => onChange(pick.value.toLowerCase()));
+  wrap.append(sw, sel, pick);
+  return wrap;
+}
 function colorRow(e, set) {
   const L = layerOf(e);
-  const pick = el('input', { type: 'color', title: '色を選ぶ' });
-  pick.value = e.color || (L && L.color) || '#1a1a1a';
-  pick.addEventListener('change', () => set('color', pick.value));
-  const reset = el('button', { type: 'button', title: 'レイヤーの色に戻す', onclick: ev => { ev.preventDefault(); set('color', undefined); } }, e.color ? 'レイヤー色に戻す' : '（レイヤー色）');
-  return row('色', el('div', { class: 'inline' }, pick, reset));
+  return row('色', colorDrop(e.color, v => set('color', v || undefined), L ? L.name : ''));
 }
 
 /* ---------- 集計（器具の拾い出し） ---------- */
+const PLATED = ['outlet', 'outlet200', 'switch', 'tv', 'tel'];   // プレートを付ける器具（インターホン・リモコンは本体が化粧）
 function tally() {
-  const rows = new Map();
+  const rows = new Map(), mats = new Map();
   for (const e of doc.entities) {
     if (e.type !== 'sym') continue;
     const d = SYM[e.kind];
     if (!d || d.cat !== 'elec') continue;
-    const key = [d.name, e.label || '', e.wallMark ? '壁付き' : '', e.model || ''].join('\t');
-    rows.set(key, (rows.get(key) || 0) + 1);
+    const add = (dd, label, wm, model) => {
+      const key = [dd.name, label || '', wm ? '壁付き' : '', model || ''].join('\t');
+      rows.set(key, (rows.get(key) || 0) + 1);
+    };
+    if (e.kind === 'set') for (const it of e.items || []) { const dk = SYM[it.kind]; if (dk) add(dk, it.label, e.wallMark && dk.wallMark, e.model); }
+    else add(d, e.label, e.wallMark, e.model);
+    // ボックス・プレート・スイッチハンドル
+    if (d.group === '配線器具') {
+      const items = e.kind === 'set' ? (e.items || []) : [{ kind: e.kind }];
+      const n = setGangs(e);
+      mats.set(`埋込ボックス ${n}個用`, (mats.get(`埋込ボックス ${n}個用`) || 0) + 1);
+      if (items.some(it => PLATED.includes(it.kind))) mats.set(`プレート ${n}連`, (mats.get(`プレート ${n}連`) || 0) + 1);
+      const sw = items.filter(it => it.kind === 'switch').length;
+      if (sw) mats.set('スイッチハンドル', (mats.get('スイッチハンドル') || 0) + sw);
+    }
   }
   const wires = new Map();
   for (const e of doc.entities) {
@@ -1445,13 +1595,13 @@ function tally() {
     const key = [WIRE_TYPES[e.wtype] || e.wtype, (e.count || 2) + '本'].join('\t');
     wires.set(key, (wires.get(key) || 0) + len);
   }
-  return { rows: [...rows].sort(), wires: [...wires].sort() };
+  return { rows: [...rows].sort(), wires: [...wires].sort(), mats: [...mats].sort() };
 }
 function refreshTally() {
   const box = $('#tally');
   if (!box || box.closest('[data-panel]').hidden) return;
   box.textContent = '';
-  const { rows, wires } = tally();
+  const { rows, wires, mats } = tally();
   if (!rows.length && !wires.length) { box.append(el('div', { class: 'empty' }, '電気の記号や配線を置くと、ここに数が出ます')); return; }
   const tbl = el('table', { class: 'tally' }, el('tr', {}, el('th', {}, '器具'), el('th', {}, '傍記'), el('th', {}, '品番'), el('th', {}, '数')));
   for (const [k, n] of rows) {
@@ -1459,6 +1609,12 @@ function refreshTally() {
     tbl.append(el('tr', {}, el('td', {}, name + (wm ? '（壁付き）' : '')), el('td', {}, label), el('td', {}, model), el('td', { class: 'num' }, String(n))));
   }
   box.append(tbl);
+  if (mats.length) {
+    const t3 = el('table', { class: 'tally' }, el('tr', {}, el('th', {}, '材料'), el('th', {}, '数')));
+    for (const [k, n] of mats) t3.append(el('tr', {}, el('td', {}, k), el('td', { class: 'num' }, String(n))));
+    box.append(el('h3', {}, 'ボックス・プレート'), t3);
+    box.append(el('div', { class: 'empty' }, '配線器具 1 か所につきボックス 1 個。器具セットはセットの「ボックス」の大きさで数えます'));
+  }
   if (wires.length) {
     const t2 = el('table', { class: 'tally' }, el('tr', {}, el('th', {}, '配線'), el('th', {}, '本数'), el('th', {}, '図上の長さ')));
     for (const [k, len] of wires) {
@@ -1470,6 +1626,7 @@ function refreshTally() {
   }
   const copy = el('button', { type: 'button', onclick: () => {
     const lines = ['器具\t傍記\t壁付き\t品番\t数', ...rows.map(([k, n]) => k + '\t' + n)];
+    if (mats.length) lines.push('', '材料\t数', ...mats.map(([k, n]) => k + '\t' + n));
     if (wires.length) lines.push('', '配線\t本数\t長さ(m)', ...wires.map(([k, l]) => k + '\t' + (l / 1000).toFixed(1)));
     const txt = lines.join('\n');
     (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(() => toast('コピーしました（Excel に貼り付けできます）'), () => prompt('コピーしてください', txt));
@@ -1498,11 +1655,7 @@ function toolProps(box, title) {
     box.append(el('div', { class: 'empty' }, '先に描いた配線と交わる所は、後から描いた配線が切れて表示されます'));
   }
   box.append(el('hr', { class: 'sep' }));
-  const colSel = selectBox(COLORS, Object.prototype.hasOwnProperty.call(COLORS, st.color) ? st.color : '', v => { st.color = v; refreshProps(); });
-  const pick = el('input', { type: 'color', title: '好きな色' });
-  pick.value = st.color || '#1a1a1a';
-  pick.addEventListener('change', () => { st.color = pick.value; refreshProps(); });
-  box.append(row('色', el('div', { class: 'inline' }, colSel, pick)));
+  box.append(row('色', colorDrop(st.color, v => { st.color = v; refreshProps(); }, '描く先')));
   const layers = { '': '自動' };
   for (const L of doc.layers) layers[L.id] = L.name;
   box.append(row('描く先', selectBox(layers, st.drawLayer, v => { st.drawLayer = v; })));
@@ -1523,6 +1676,10 @@ function refreshProps() {
     }
     if (d.labelPos) box.append(row('傍記', labelBox(st.place.label, d.labels, v => { st.place.label = v; render(); })));
     if (d.wallMark) box.append(row('壁付き', el('input', { type: 'checkbox', checked: st.wallMark, title: '背面を塗って壁付きを表す', onchange: ev => { st.wallMark = ev.target.checked; render(); } })));
+    if (isDevice(st.place.kind)) {
+      box.append(row('個数', numBox(st.place.count || 1, v => { st.place.count = Math.max(1, Math.min(6, Math.round(v))); updateCursor(); render(); }, { min: 1, max: 6, step: 1, title: '同じボックスにまとめる数' })));
+      if (st.place.kind === 'switch') box.append(el('div', { class: 'empty' }, 'スイッチは 3 個まで縦に 1 列、4 個からは 2 列（2個用ボックス）で並べます'));
+    }
     if (isOpening(d)) box.append(row('出入り口', el('input', { type: 'checkbox', checked: st.entry, title: '開口の中央に出入り口の印を付ける', onchange: ev => { st.entry = ev.target.checked; render(); } })));
     if (d.column) {
       box.append(row('壁厚に合わせる', el('input', { type: 'checkbox', checked: st.colFit, onchange: ev => { st.colFit = ev.target.checked; render(); } })));
@@ -1581,6 +1738,7 @@ function refreshProps() {
     case 'sym': {
       const d = SYM[e.kind] || { name: e.kind };
       title.textContent = d.name;
+      if (e.kind === 'set' || isDevice(e.kind)) setProps(box, e);
       if (d.labelPos) box.append(row('傍記', labelBox(e.label, d.labels, v => set('label', v))));
       if (d.wallMark) box.append(row('壁付き', el('input', { type: 'checkbox', checked: !!e.wallMark, onchange: ev => set('wallMark', ev.target.checked || undefined) })));
       if (isOpening(d)) box.append(row('出入り口', el('input', { type: 'checkbox', checked: !!e.entry, onchange: ev => set('entry', ev.target.checked || undefined) })));
@@ -1606,6 +1764,60 @@ function refreshProps() {
   box.append(colorRow(e, set));
   if (locked) box.querySelectorAll('input,select,textarea,button').forEach(n => { n.disabled = true; });
 }
+// 器具セットの中身の編集と、単体の器具をセットにする操作
+const devOptions = () => Object.fromEntries(Object.entries(SYM).filter(([k]) => isDevice(k)).map(([k, d]) => [k, d.name]));
+function shiftLocalY(e, dy) {   // ローカル y 方向（壁→部屋）へ dy（実寸）だけ動かす
+  const r = rad(e.rot || 0);
+  e.x += -Math.sin(r) * dy; e.y += Math.cos(r) * dy;
+}
+function setProps(box, e) {
+  const m = symK(SYM.set) * doc.scale;
+  const addSel = selectBox(devOptions(), e.kind === 'set' ? 'outlet' : e.kind, () => {});
+  const addBtn = el('button', { type: 'button', onclick: ev => {
+    ev.preventDefault();
+    const k = addSel.value;
+    pushUndo();
+    if (e.kind !== 'set') {   // 単体 → セット。基準点を器具の中心から壁の面へ
+      e.items = [{ kind: e.kind, label: e.label || '' }];
+      shiftLocalY(e, -devHalf(e.kind) * m);
+      e.kind = 'set'; delete e.label;
+    }
+    e.items.push({ kind: k, label: SYM[k].label || '' });
+    changed(); refreshProps();
+  } }, '追加');
+  if (e.kind !== 'set') {
+    box.append(row('セットに', el('div', { class: 'inline' }, addSel, addBtn)));
+    box.append(el('div', { class: 'empty' }, '同じボックスに入れる器具を足せます（例：コンセント＋テレビ、スイッチ 3 個）'));
+    box.append(el('hr', { class: 'sep' }));
+    return;
+  }
+  const list = el('div', { class: 'setlist' });
+  e.items.forEach((it, i) => {
+    const dk = SYM[it.kind] || { name: it.kind };
+    const lab = dk.labels ? labelBox(it.label, dk.labels, v => { pushUndo(); it.label = v; changed(); }) : el('span', {});
+    const del = el('button', { type: 'button', title: 'セットから外す', onclick: ev => {
+      ev.preventDefault();
+      pushUndo();
+      e.items.splice(i, 1);
+      if (e.items.length === 1) {   // 1 個になったら単体に戻す
+        const last = e.items[0];
+        e.kind = last.kind; e.label = last.label || '';
+        delete e.items; delete e.arr; delete e.box;
+        shiftLocalY(e, devHalf(last.kind) * m);
+      }
+      changed(); refreshProps();
+    } }, '✕');
+    list.append(el('div', { class: 'setitem' }, el('span', { class: 'name' }, `${i + 1}. ${dk.name}`), lab, del));
+  });
+  box.append(el('div', { class: 'prop' }, el('span', {}, '中身'), list));
+  box.append(row('追加', el('div', { class: 'inline' }, addSel, addBtn)));
+  box.append(row('並べ方', selectBox({ auto: '自動', stack: '縦（壁から直角に）', row: '横（壁に沿って）' }, e.arr || 'auto',
+    v => { pushUndo(); if (v === 'auto') delete e.arr; else e.arr = v; changed(); })));
+  const auto = (() => { const t = Object.assign({}, e); delete t.box; return setGangs(t); })();
+  box.append(row('ボックス', selectBox({ '': `自動（${auto}個用）`, 1: '1個用', 2: '2個用', 3: '3個用' }, e.box ? String(e.box) : '',
+    v => { pushUndo(); if (v) e.box = +v; else delete e.box; changed(); refreshProps(); })));
+  box.append(el('hr', { class: 'sep' }));
+}
 function refreshLayers() {
   const box = $('#layers');
   box.textContent = '';
@@ -1616,9 +1828,7 @@ function refreshLayers() {
     const up = el('button', { type: 'button', title: '手前へ', disabled: i === n - 1, onclick: () => move(1) }, '▲');
     const down = el('button', { type: 'button', title: '奥へ', disabled: i === 0, onclick: () => move(-1) }, '▼');
     const vis = el('input', { type: 'checkbox', checked: L.visible, title: '表示', onchange: ev => { L.visible = ev.target.checked; changed(); } });
-    const col = el('input', { type: 'color', title: 'レイヤーの色' });
-    col.value = L.color || '#1a1a1a';
-    col.addEventListener('change', () => { pushUndo(); L.color = col.value; changed(); });
+    const col = colorDrop(L.color || '#1a1a1a', v => { pushUndo(); L.color = v; changed(); refreshLayers(); });
     const lock = el('button', { type: 'button', title: 'ロック（編集禁止）', onclick: () => { L.locked = !L.locked; refreshLayers(); changed(); } }, L.locked ? '🔒' : '🔓');
     box.append(el('div', { class: 'layer' }, vis, col, el('span', { class: 'name' }, L.name), up, down, lock));
   });
@@ -1632,7 +1842,7 @@ function refreshSettings() {
   $('#setGrid').value = String(doc.grid);
   $('#setSnapDiv').value = String(doc.snapDiv || 2);
   $('#setCenter').value = doc.showCenter ? '1' : '0';
-  $('#setCenterColor').value = doc.centerColor || '#2f7fd6';
+  $('#setCenterColor').replaceChildren(colorDrop(doc.centerColor || '#2f7fd6', v => { pushUndo(); doc.centerColor = v; changed(); }));
   $('#setDevSize').value = String(doc.devSize || 1);
   $('#setPrintColor').value = doc.printColor ? '1' : '0';
   $('#setDate').value = doc.meta.date || '';
@@ -1647,7 +1857,6 @@ function bindSettings() {
   on('#setGrid', v => { doc.grid = +v; });
   on('#setSnapDiv', v => { doc.snapDiv = +v; });
   on('#setCenter', v => { doc.showCenter = v === '1'; });
-  on('#setCenterColor', v => { doc.centerColor = v; });
   on('#setDevSize', v => { const from = doc.devSize || 1; doc.devSize = +v; refitDevices(doc, from); });
   on('#setPrintColor', v => { doc.printColor = v === '1'; });
   on('#setDate', v => { doc.meta.date = v; });
@@ -1709,6 +1918,7 @@ function buildPalette() {
   pal.textContent = '';
   const groups = {};
   for (const [kind, d] of Object.entries(SYM)) {
+    if (d.hidden) continue;
     const gname = d.group || (d.cat === 'arch' ? '建物' : '電気');
     if (!groups[gname]) { groups[gname] = el('div', { class: 'pal' }); pal.append(el('h3', {}, gname), groups[gname]); }
     groups[gname].append(el('button', { type: 'button', title: d.name, 'data-kind': kind, onclick: () => setTool('sym', kind) }, symIcon(kind), el('span', {}, d.name)));
