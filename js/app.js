@@ -84,12 +84,20 @@ function lineInter(p, d, q, e) {   // 無限直線どうしの交点
 
 /* ---------- 図面データ ---------- */
 // 配線器具の大きさ（図面設定の倍率）。他の記号は 1
-const symK = d => (d && d.group === '配線器具' ? (doc.devSize || 1) : 1);
+// 図面設定の倍率：配線器具（devSize）、照明・防災・換気・空調（fixSize。ベースライト・エアコンは除く）
+function groupK(d, D = doc) {
+  if (!d) return 1;
+  if (d.group === '配線器具') return D.devSize || 1;
+  if ((d.group === '照明' || d.group === '防災・換気・空調') && !d.noScale) return D.fixSize || 1;
+  return 1;
+}
+// 記号ごとの倍率（e.mag）をかけた大きさ
+const symK = (d, e, D = doc) => groupK(d, D) * ((e && e.mag) || 1);
 function newDoc() {
   return {
     app: 'MyCAD', version: 2,
     meta: { title: '', author: '', date: today() },
-    scale: 50, grid: 910, snapDiv: 2, showCenter: true, centerColor: '#2f7fd6', printColor: true, devSize: 0.7,
+    scale: 50, grid: 910, snapDiv: 2, showCenter: true, centerColor: '#2f7fd6', printColor: true, devSize: 0.7, fixSize: 0.7,
     paper: { size: 'A3', landscape: true, x: 0, y: 0 },
     layers: clone(DEFAULT_LAYERS),
     entities: [], nextId: 1,
@@ -108,30 +116,35 @@ function normalize(d) {
   out.nextId = Math.max(out.nextId || 1, ...out.entities.map(e => (e.id || 0) + 1), 1);
   for (const e of out.entities) if (e.id == null) e.id = out.nextId++;   // 番号のない図形に番号を振る
   out.version = 2;
-  if (d.devSize == null) refitDevices(out, 1);   // 大きさを変える前の図面：壁付きの配線器具を壁へ寄せ直す
+  // 大きさを変える前の図面：壁付きの記号を新しい大きさの位置へ寄せ直す
+  if (d.devSize == null || d.fixSize == null) refitSyms(out, { devSize: d.devSize ?? 1, fixSize: d.fixSize ?? 1 });
   return out;
 }
-// 配線器具の大きさが from → 今の値に変わったとき、壁に付いている器具を新しい位置へ寄せる
-function refitDevices(D, from) {
-  const to = D.devSize || 1, S = D.scale || 50;
-  if (Math.abs(to - from) < 1e-9) return;
+// 倍率が old（{devSize, fixSize}）→ 今の値に変わったとき、壁に付いている記号を新しい位置へ寄せる
+function refitSyms(D, old) {
   const walls = D.entities.filter(e => e.type === 'wall');
   for (const e of D.entities) {
     const def = e.type === 'sym' && SYM[e.kind];
-    if (!def || def.group !== '配線器具' || !def.wall || def.unit !== 'paper') continue;
-    const old = (def.wallOff || 0) * from * S, nw = (def.wallOff || 0) * to * S;
-    for (const wE of walls) {
-      const w = wallSeg(wE);
-      if (!w) continue;
-      const tt = (e.x - w.a.x) * w.u.x + (e.y - w.a.y) * w.u.y;
-      if (tt < -1 || tt > w.len + 1) continue;
-      const nd = (e.x - w.a.x) * -w.u.y + (e.y - w.a.y) * w.u.x;   // 右側が正
-      const face = nd >= 0 ? w.tr : w.tl, sg = nd >= 0 ? 1 : -1;
-      if (Math.abs(Math.abs(nd) - face - old) > 3) continue;
-      const mv = (nw - old) * sg;
-      e.x += -w.u.y * mv; e.y += w.u.x * mv;
-      break;
-    }
+    if (def) refitOne(e, symK(def, e, old), symK(def, e, D), D, walls);
+  }
+}
+// 1 つの記号：壁の面からの距離が倍率 from のときの位置なら、倍率 to の位置へ動かす
+function refitOne(e, from, to, D, walls) {
+  const def = SYM[e.kind], S = D.scale || 50;
+  if (!def || !def.wall || def.unit !== 'paper' || Math.abs(to - from) < 1e-9) return;
+  const old = (def.wallOff || 0) * from * S, nw = (def.wallOff || 0) * to * S;
+  if (Math.abs(nw - old) < 1e-9) return;
+  for (const wE of walls || D.entities.filter(x => x.type === 'wall')) {
+    const w = wallSeg(wE);
+    if (!w) continue;
+    const tt = (e.x - w.a.x) * w.u.x + (e.y - w.a.y) * w.u.y;
+    if (tt < -1 || tt > w.len + 1) continue;
+    const nd = (e.x - w.a.x) * -w.u.y + (e.y - w.a.y) * w.u.x;   // 右側が正
+    const face = nd >= 0 ? w.tr : w.tl, sg = nd >= 0 ? 1 : -1;
+    if (Math.abs(Math.abs(nd) - face - old) > 3) continue;
+    const mv = (nw - old) * sg;
+    e.x += -w.u.y * mv; e.y += w.u.x * mv;
+    return;
   }
 }
 
@@ -722,14 +735,14 @@ function setGangs(e) {
   return Math.max(1, Math.ceil(sw / 3) + items.length - sw);
 }
 function setCenters(e) {   // セットの中の各器具の中心（実寸座標）
-  const m = symK(SYM.set) * doc.scale, r = rad(e.rot || 0), cs = Math.cos(r), sn = Math.sin(r);
+  const m = symK(SYM.set, e) * doc.scale, r = rad(e.rot || 0), cs = Math.cos(r), sn = Math.sin(r);
   return setLayout(e).cells.map(cl => {
     const x = (e.flip ? -cl.x : cl.x) * m, y = cl.y * m;
     return { x: e.x + x * cs - y * sn, y: e.y + x * sn + y * cs };
   });
 }
 function drawSet(c, e, g, col) {
-  const k = symK(SYM.set), S = g.S, { arr, cells } = setLayout(e);
+  const k = symK(SYM.set, e), S = g.S, { arr, cells } = setLayout(e);
   c.save();
   c.translate(e.x, e.y); c.rotate(rad(e.rot || 0)); if (e.flip) c.scale(-1, 1);
   c.scale(S * k, S * k);
@@ -779,12 +792,12 @@ function drawSym(c, e, g, col) {
   c.translate(e.x, e.y);
   c.rotate(rad(e.rot || 0));
   if (e.flip) c.scale(-1, 1);
-  const k = symK(d);
+  const k = symK(d, e);
   if (d.unit === 'paper') {
     c.scale(g.S * k, g.S * k);
     window.drawSymbolShape(c, e, { fg: col, bg: g.bg, Lw: w => g.Lp(w) / k, P: 1 });
   } else {
-    window.drawSymbolShape(c, e, { fg: col, bg: g.bg, Lw: g.L, P: g.S, pad: g.L(0.3) * 1.6 });
+    window.drawSymbolShape(c, e, { fg: col, bg: g.bg, Lw: g.L, P: g.S * k, pad: g.L(0.3) * 1.6 });
   }
   c.restore();
   if (e.label && d.labelPos) {   // ラベルは常に正立させる
@@ -1053,18 +1066,18 @@ function panBy(dx, dy) {
 const isOpening = d => d.cat === 'arch' && !d.column;   // 建具（出入り口の印を付けられる）
 const openMode = d => (d && isOpening(d) ? st.openMode : 'size');
 // 壁に付けたとき、壁芯から記号の基準点までの距離
-function symOffset(def, A) {
-  if (def.unit === 'paper') return A.d2 + (def.wallOff || 0) * symK(def) * doc.scale;
+function symOffset(def, A, e) {
+  if (def.unit === 'paper') return A.d2 + (def.wallOff || 0) * symK(def, e) * doc.scale;
   return def.faceMount ? A.d2 : 0;
 }
 function symExtents(e) {   // 実寸記号のローカル範囲
-  const d = SYM[e.kind], m = doc.scale;
+  const d = SYM[e.kind], m = doc.scale * symK(d, e);
   const w = e.w || d.w, d1 = e.d1 ?? m, d2 = e.d2 ?? m;
   if (e.kind === 'door') return { x0: -w / 2, x1: w / 2, y0: -d1, y1: d2 + w };
   if (e.kind === 'slideIn') return { x0: -w / 2, x1: w * 1.5, y0: -d1, y1: d2 };
   if (e.kind === 'slideOut') return { x0: -w / 2 - 0.05 * w, x1: w * 1.55, y0: -d1, y1: d2 + 1.2 * m };
   if (e.kind === 'baselight') return { x0: -w / 2, x1: w / 2, y0: -m, y1: m };
-  if (e.kind === 'aircon') return { x0: -w / 2, x1: w / 2, y0: 0, y1: 5.2 * m };
+  if (e.kind === 'aircon') return { x0: -w / 2, x1: w / 2, y0: 0, y1: 3.8 * m };
   if (e.kind === 'vent') return { x0: -1.0 * m, x1: 1.0 * m, y0: -d1 - 2.6 * m, y1: d2 + 4.4 * m };
   return { x0: -w / 2, x1: w / 2, y0: -d1, y1: d2 };
 }
@@ -1084,11 +1097,11 @@ function entDist(e, p) {
       const d = SYM[e.kind]; if (!d) return Infinity;
       const l = toLocal(e, p);
       if (e.kind === 'set') {
-        const b = setBox(e), m = symK(d) * doc.scale;
+        const b = setBox(e), m = symK(d, e) * doc.scale;
         const dx = Math.max(b.x0 * m - l.x, 0, l.x - b.x1 * m), dy = Math.max(b.y0 * m - l.y, 0, l.y - b.y1 * m);
         return Math.hypot(dx, dy);
       }
-      if (d.unit === 'paper') return Math.max(0, Math.hypot(l.x, l.y) - (d.hit || 2) * symK(d) * doc.scale);
+      if (d.unit === 'paper') return Math.max(0, Math.hypot(l.x, l.y) - (d.hit || 2) * symK(d, e) * doc.scale);
       const b = symExtents(e);
       const dx = Math.max(b.x0 - l.x, 0, l.x - b.x1), dy = Math.max(b.y0 - l.y, 0, l.y - b.y1);
       return Math.hypot(dx, dy);
@@ -1375,7 +1388,7 @@ function dragMove() {
       const w = nearestWall(st.raw, 20);
       if (w) {
         const A = attachTo(w, st.raw);
-        const off = symOffset(def, A);
+        const off = symOffset(def, A, e);
         const nx = A.q.x + A.n.x * off, ny = A.q.y + A.n.y * off;
         if (!d.moved && Math.abs(nx - e.x) < 1e-6 && Math.abs(ny - e.y) < 1e-6) return;
         markMoved(d);
@@ -1746,6 +1759,18 @@ function refreshProps() {
         box.append(row('幅 mm', numBox(e.w, v => { pushUndo(); e.w = v; e.fit = false; changed(); }, { step: 5, min: 30 })));
         box.append(row('奥行 mm', numBox((e.d1 || 0) + (e.d2 || 0), v => { pushUndo(); e.d1 = e.d2 = v / 2; e.fit = false; changed(); }, { step: 5, min: 30 })));
       } else if (d.w) box.append(row(d.cat === 'elec' ? '長さ mm' : '幅 mm', numBox(e.w || d.w, v => set('w', v), { step: 10, min: 100 })));
+      if (d.cat === 'elec') {
+        const mags = { 0.5: '50%', 0.6: '60%', 0.7: '70%', 0.8: '80%', 0.9: '90%', 1: '100%（標準）', 1.2: '120%', 1.5: '150%' };
+        const cur = String(e.mag || 1);
+        if (!mags[cur]) mags[cur] = Math.round(+cur * 100) + '%';
+        box.append(row('倍率', selectBox(mags, cur, v => {
+          pushUndo();
+          const from = symK(d, e);
+          if (+v === 1) delete e.mag; else e.mag = +v;
+          refitOne(e, from, symK(d, e), doc);
+          changed();
+        })));
+      }
       box.append(row('回転°', numBox(Math.round(e.rot || 0), v => set('rot', normDeg(v)), { step: 90 })));
       box.append(row('反転', el('input', { type: 'checkbox', checked: !!e.flip, onchange: ev => set('flip', ev.target.checked) })));
       if (d.cat === 'elec') {
@@ -1771,7 +1796,7 @@ function shiftLocalY(e, dy) {   // ローカル y 方向（壁→部屋）へ dy
   e.x += -Math.sin(r) * dy; e.y += Math.cos(r) * dy;
 }
 function setProps(box, e) {
-  const m = symK(SYM.set) * doc.scale;
+  const m = symK(SYM.set, e) * doc.scale;
   const addSel = selectBox(devOptions(), e.kind === 'set' ? 'outlet' : e.kind, () => {});
   const addBtn = el('button', { type: 'button', onclick: ev => {
     ev.preventDefault();
@@ -1844,6 +1869,7 @@ function refreshSettings() {
   $('#setCenter').value = doc.showCenter ? '1' : '0';
   $('#setCenterColor').replaceChildren(colorDrop(doc.centerColor || '#2f7fd6', v => { pushUndo(); doc.centerColor = v; changed(); }));
   $('#setDevSize').value = String(doc.devSize || 1);
+  $('#setFixSize').value = String(doc.fixSize || 1);
   $('#setPrintColor').value = doc.printColor ? '1' : '0';
   $('#setDate').value = doc.meta.date || '';
   $('#setAuthor').value = doc.meta.author || '';
@@ -1857,7 +1883,8 @@ function bindSettings() {
   on('#setGrid', v => { doc.grid = +v; });
   on('#setSnapDiv', v => { doc.snapDiv = +v; });
   on('#setCenter', v => { doc.showCenter = v === '1'; });
-  on('#setDevSize', v => { const from = doc.devSize || 1; doc.devSize = +v; refitDevices(doc, from); });
+  on('#setDevSize', v => { const old = { devSize: doc.devSize, fixSize: doc.fixSize }; doc.devSize = +v; refitSyms(doc, old); });
+  on('#setFixSize', v => { const old = { devSize: doc.devSize, fixSize: doc.fixSize }; doc.fixSize = +v; refitSyms(doc, old); });
   on('#setPrintColor', v => { doc.printColor = v === '1'; });
   on('#setDate', v => { doc.meta.date = v; });
   on('#setAuthor', v => { doc.meta.author = v; });

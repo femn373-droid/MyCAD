@@ -36,7 +36,7 @@ window.SYMBOLS = {
              labelPos: { x: 0, y: 0 }, labelSize: 1.7 },
   downlight: { name: 'ダウンライト', group: '照明', cat: 'elec', unit: 'paper', hit: 2.6,
              label: '', labels: ['DL', 'S', 'WP', '調光'], labelPos: { x: 0, y: 3.6 }, labelSize: 2 },
-  baselight: { name: 'ベースライト', group: '照明', cat: 'elec', unit: 'world', w: 1250,
+  baselight: { name: 'ベースライト', group: '照明', cat: 'elec', unit: 'world', w: 1250, noScale: true,
              label: '', labels: ['20W', '40W', '40W×2', '110W', 'LED'], labelPos: { x: 0, y: 2.6 }, labelSize: 2 },
   bracket: { name: 'ブラケット', group: '照明', cat: 'elec', unit: 'paper', wall: true, wallOff: 2, hit: 2.3,
              label: '', labels: ['WP', 'S'], labelPos: { x: 0, y: 3.4 }, labelSize: 2 },
@@ -51,8 +51,8 @@ window.SYMBOLS = {
              label: '', labels: ['24h', '浴室乾燥'], labelPos: { x: 0, y: 4.2 }, labelSize: 2 },
   vent:    { name: '自然給気口', group: '防災・換気・空調', cat: 'elec', unit: 'world', wall: true, through: true,
              label: '', labels: ['φ100', 'φ150'], labelPos: { x: 3.4, y: 0 }, labelSize: 2 },
-  aircon:  { name: 'エアコン', group: '防災・換気・空調', cat: 'elec', unit: 'world', wall: true, faceMount: true, w: 800,
-             label: '', labels: ['2.2kW', '2.8kW', '4.0kW', '5.6kW', '200V'], labelPos: { x: 0, y: 7 }, labelSize: 2 },
+  aircon:  { name: 'エアコン', group: '防災・換気・空調', cat: 'elec', unit: 'world', wall: true, faceMount: true, w: 800, noScale: true,
+             label: '', labels: ['2.2kW', '2.8kW', '4.0kW', '5.6kW', '200V'], labelPos: { x: 0, y: 5.6 }, labelSize: 2 },
   // 盤
   panel:   { name: '分電盤', group: '盤・計器', cat: 'elec', unit: 'paper', wall: true, wallOff: 1.6, hit: 3.4,
              label: '', labelPos: { x: 0, y: 3.4 }, labelSize: 2 },
@@ -207,7 +207,7 @@ window.drawSymbolShape = function (c, e, g) {
       break;
     }
     case 'aircon': {   // 壁の仕上げ面から部屋側へ
-      const w = e.w || 800, h = 5.2 * P;
+      const w = e.w || 800, h = 3.8 * P;
       c.beginPath(); c.rect(-w / 2, 0, w, h); fillBgStroke(0.25);
       c.fillStyle = fg; c.textAlign = 'center'; c.textBaseline = 'middle';
       upright(() => window.fillTextSafe(c, 'AC', 0, h / 2, 1.8 * P, 'bold'), 0, h / 2);
