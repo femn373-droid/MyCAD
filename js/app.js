@@ -36,7 +36,7 @@ const DEFAULT_LAYERS = [
 const HILITE = '#ff6d00';
 const SNAP_NAMES = { end: '端点', center: '中心', int: '交点', face: '面', mid: '中点', near: '線上', grid: 'グリッド', ortho: '直交' };
 const HINTS = {
-  select: 'クリックで選択／ドラッグで移動／何もない所をドラッグで画面移動／端点ドラッグで変形／Delete:削除 R:回転 F:反転',
+  select: 'クリックで選択／ドラッグで移動（傍記の文字をドラッグで傍記だけ移動）／何もない所をドラッグで画面移動／端点ドラッグで変形／Delete:削除 R:回転 F:反転',
   wall: 'クリックで連続壁／数値+Enterで長さ指定／右クリック・Escで終了／厚さは描く方向に向かって左・右',
   line: 'クリックで連続線／数値+Enterで長さ指定／右クリック・Escで終了／Shift:水平垂直',
   wire: 'クリックで経由点／ダブルクリック・Enter・右クリックで確定／記号の中心に吸着',
@@ -741,20 +741,25 @@ function setCenters(e) {   // セットの中の各器具の中心（実寸座�
     return { x: e.x + x * cs - y * sn, y: e.y + x * sn + y * cs };
   });
 }
-function drawSet(c, e, g, col) {
-  const k = symK(SYM.set, e), S = g.S, { arr, cells } = setLayout(e);
-  c.save();
-  c.translate(e.x, e.y); c.rotate(rad(e.rot || 0)); if (e.flip) c.scale(-1, 1);
-  c.scale(S * k, S * k);
-  for (const cell of cells) {
-    const dk = SYM[cell.it.kind];
-    c.save(); c.translate(cell.x, cell.y);
-    window.drawSymbolShape(c, { kind: cell.it.kind, rot: e.rot, flip: e.flip, wallMark: !!(e.wallMark && dk.wallMark && cell.wallRow) },
-      { fg: col, bg: g.bg, Lw: w => g.Lp(w) / k, P: 1 });
-    c.restore();
+// 傍記の位置（実寸座標）。記号ごと（セットは器具ごと）に lo（用紙mm、画面の向き）だけずらせる
+function labelSpots(e) {
+  const d = SYM[e.kind], S = doc.scale, out = [];
+  if (!d) return out;
+  const r = rad(e.rot || 0), cs = Math.cos(r), sn = Math.sin(r);
+  const put = (text, lx, ly, size, ref) => {   // lx, ly は記号の向きの用紙mm
+    const bx = e.x + (lx * cs - ly * sn) * S, by = e.y + (lx * sn + ly * cs) * S;
+    const o = ref.lo || { x: 0, y: 0 };
+    out.push({ text, size: size * S, bx, by, x: bx + o.x * S, y: by + o.y * S, ref });
+  };
+  const k = symK(d, e);
+  if (e.kind !== 'set') {
+    if (!e.label || !d.labelPos) return out;
+    const lk = (d.labelSize || 2) * (1 - k) / 2;   // 文字を小さくした分、記号に寄せる
+    put(e.label, d.labelPos.x * k, d.labelPos.y * k + (d.labelPos.y > 0 ? lk : d.labelPos.y < 0 ? -lk : 0),
+      (d.labelSize || 2) * (1 + k) / 2, e);
+    return out;
   }
-  c.restore();
-  const r = rad(e.rot || 0), size = 2 * (1 + k) / 2;
+  const { arr, cells } = setLayout(e), size = 2 * (1 + k) / 2;
   // 横並びの傍記は、重ならないように左右へ広げる
   if (arr === 'row') {
     const labs = cells.filter(cl => cl.it.label && SYM[cl.it.kind].labelPos);
@@ -768,7 +773,6 @@ function drawSet(c, e, g, col) {
       labs.forEach(cl => { cl.lx += sh; });
     }
   }
-  c.save(); c.fillStyle = col; c.textAlign = 'center'; c.textBaseline = 'middle';
   for (const cell of cells) {
     const dk = SYM[cell.it.kind], lab = cell.it.label;
     if (!lab || !dk.labelPos) continue;
@@ -779,10 +783,42 @@ function drawSet(c, e, g, col) {
       lx = cell.x + sd * (devR(cell.it.kind) + 0.6 + tw / 2); ly = cell.y;
     } else { lx = cell.lx ?? cell.x; ly = cell.y + dk.labelPos.y - (1 - k) * 0.8; }   // 単体と同じく下に
     if (e.flip) lx = -lx;
-    lx *= k * S; ly *= k * S;
-    fillTextSafe(c, lab, e.x + lx * Math.cos(r) - ly * Math.sin(r), e.y + lx * Math.sin(r) + ly * Math.cos(r), size * S);
+    put(lab, lx * k, ly * k, size, cell.it);
+  }
+  return out;
+}
+const hasLabelOffset = e => labelSpots(e).some(L => L.ref.lo);
+function drawLabels(c, e, col) {   // 傍記は常に正立させる
+  c.save(); c.fillStyle = col; c.textAlign = 'center'; c.textBaseline = 'middle';
+  for (const L of labelSpots(e)) fillTextSafe(c, L.text, L.x, L.y, L.size);
+  c.restore();
+}
+// 点 p にある傍記（文字の枠の中）
+function labelHit(p, tol) {
+  for (let i = doc.entities.length - 1; i >= 0; i--) {
+    const e = doc.entities[i];
+    if (e.type !== 'sym' || !isEditable(e)) continue;
+    for (const L of labelSpots(e)) {
+      const hw = textWidth(L.text, L.size) / 2 + tol, hh = L.size * 0.6 + tol;
+      if (Math.abs(p.x - L.x) <= hw && Math.abs(p.y - L.y) <= hh) return { e, L };
+    }
+  }
+  return null;
+}
+function drawSet(c, e, g, col) {
+  const k = symK(SYM.set, e), S = g.S, { arr, cells } = setLayout(e);
+  c.save();
+  c.translate(e.x, e.y); c.rotate(rad(e.rot || 0)); if (e.flip) c.scale(-1, 1);
+  c.scale(S * k, S * k);
+  for (const cell of cells) {
+    const dk = SYM[cell.it.kind];
+    c.save(); c.translate(cell.x, cell.y);
+    window.drawSymbolShape(c, { kind: cell.it.kind, rot: e.rot, flip: e.flip, wallMark: !!(e.wallMark && dk.wallMark && cell.wallRow) },
+      { fg: col, bg: g.bg, Lw: w => g.Lp(w) / k, P: 1 });
+    c.restore();
   }
   c.restore();
+  drawLabels(c, e, col);
 }
 function drawSym(c, e, g, col) {
   const d = SYM[e.kind];
@@ -800,17 +836,7 @@ function drawSym(c, e, g, col) {
     window.drawSymbolShape(c, e, { fg: col, bg: g.bg, Lw: g.L, P: g.S * k, pad: g.L(0.3) * 1.6 });
   }
   c.restore();
-  if (e.label && d.labelPos) {   // ラベルは常に正立させる
-    const r = rad(e.rot || 0);
-    const lk = (d.labelSize || 2) * (1 - k) / 2;   // 文字を小さくした分、記号に寄せる
-    const lx = d.labelPos.x * k * g.S, ly = (d.labelPos.y * k + (d.labelPos.y > 0 ? lk : d.labelPos.y < 0 ? -lk : 0)) * g.S;
-    const wx = e.x + lx * Math.cos(r) - ly * Math.sin(r);
-    const wy = e.y + lx * Math.sin(r) + ly * Math.cos(r);
-    c.save();
-    c.fillStyle = col; c.textAlign = 'center'; c.textBaseline = 'middle';
-    fillTextSafe(c, e.label, wx, wy, (d.labelSize || 2) * (1 + k) / 2 * g.S);
-    c.restore();
-  }
+  drawLabels(c, e, col);
   if (g.screen && e.url) {   // 資料が紐づいている印
     c.save();
     c.fillStyle = '#e8710a';
@@ -1024,6 +1050,11 @@ function renderNow() {
   if (st.tool === 'erase' && !e && st.mouseIn) {
     const h = hitTest(st.raw, 8 / view.z);
     if (h) { ctx.save(); ctx.globalAlpha = 0.6; drawEntity(ctx, h, g, '#d32f2f'); ctx.restore(); }
+  }
+  if (e && e.type === 'sym' && isVisible(e) && st.tool === 'select') {   // 動かした傍記：元の位置から点線（画面だけ）
+    ctx.save(); ctx.strokeStyle = HILITE; ctx.lineWidth = 1 / view.z; ctx.setLineDash([3 / view.z, 3 / view.z]);
+    for (const L of labelSpots(e)) if (L.ref.lo) { ctx.beginPath(); ctx.moveTo(L.bx, L.by); ctx.lineTo(L.x, L.y); ctx.stroke(); }
+    ctx.restore();
   }
   drawPreview(ctx, g);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1349,6 +1380,12 @@ function selectPress(screen) {
     const vi = vertexHit(cur, st.raw, tol);
     if (vi != null) { st.vsel = vi; st.drag = { type: 'vertex', id: cur.id, vi, before: JSON.stringify(doc), moved: false }; render(); return; }
   }
+  const lh = labelHit(st.raw, 2 / view.z);
+  if (lh) {   // 傍記をつかんだら、傍記だけを動かす
+    st.sel = lh.e.id; st.vsel = null; showTab('props');
+    st.drag = { type: 'label', id: lh.e.id, ref: lh.L.ref, start: { ...st.raw }, orig: { ...(lh.L.ref.lo || { x: 0, y: 0 }) }, before: JSON.stringify(doc), moved: false };
+    refreshProps(); render(); return;
+  }
   const h = hitTest(st.raw, tol);
   st.sel = h ? h.id : null;
   if (h) showTab('props');
@@ -1404,6 +1441,13 @@ function dragMove() {
     const dx = st.cur.x - d.start.x, dy = st.cur.y - d.start.y;
     if (!d.moved && !dx && !dy) return;
     markMoved(d); translateFrom(e, d.orig, dx, dy);
+  } else if (d.type === 'label' && e) {   // 用紙上で 0.1mm 刻み
+    const S = doc.scale, q = v => Math.round(v * 10) / 10;
+    const x = q(d.orig.x + (st.raw.x - d.start.x) / S), y = q(d.orig.y + (st.raw.y - d.start.y) / S);
+    const o = d.ref.lo || { x: 0, y: 0 };
+    if (o.x === x && o.y === y) return;
+    markMoved(d);
+    if (!x && !y) delete d.ref.lo; else d.ref.lo = { x, y };
   } else if (d.type === 'vertex' && e) {
     const p = keyPts(e)[d.vi];
     if (!d.moved && p.x === st.cur.x && p.y === st.cur.y) return;
@@ -1753,6 +1797,17 @@ function refreshProps() {
       title.textContent = d.name;
       if (e.kind === 'set' || isDevice(e.kind)) setProps(box, e);
       if (d.labelPos) box.append(row('傍記', labelBox(e.label, d.labels, v => set('label', v))));
+      if (labelSpots(e).length) {
+        const moved = hasLabelOffset(e);
+        box.append(row('傍記の位置', el('div', { class: 'inline' },
+          el('span', { class: 'muted', style: 'flex:1;align-self:center;color:var(--muted)' }, moved ? '動かしてあります' : '標準'),
+          el('button', { type: 'button', disabled: !moved, title: '傍記を記号の標準の位置へ戻す', onclick: ev => {
+            ev.preventDefault(); pushUndo();
+            delete e.lo; for (const it of e.items || []) delete it.lo;
+            changed();
+          } }, '元に戻す'))));
+        box.append(el('div', { class: 'empty' }, '傍記は文字をドラッグすると、記号から離して動かせます'));
+      }
       if (d.wallMark) box.append(row('壁付き', el('input', { type: 'checkbox', checked: !!e.wallMark, onchange: ev => set('wallMark', ev.target.checked || undefined) })));
       if (isOpening(d)) box.append(row('出入り口', el('input', { type: 'checkbox', checked: !!e.entry, onchange: ev => set('entry', ev.target.checked || undefined) })));
       if (d.column) {
@@ -1804,6 +1859,7 @@ function setProps(box, e) {
     pushUndo();
     if (e.kind !== 'set') {   // 単体 → セット。基準点を器具の中心から壁の面へ
       e.items = [{ kind: e.kind, label: e.label || '' }];
+      if (e.lo) { e.items[0].lo = e.lo; delete e.lo; }
       shiftLocalY(e, -devHalf(e.kind) * m);
       e.kind = 'set'; delete e.label;
     }
@@ -1827,6 +1883,7 @@ function setProps(box, e) {
       if (e.items.length === 1) {   // 1 個になったら単体に戻す
         const last = e.items[0];
         e.kind = last.kind; e.label = last.label || '';
+        if (last.lo) e.lo = last.lo;
         delete e.items; delete e.arr; delete e.box;
         shiftLocalY(e, devHalf(last.kind) * m);
       }
@@ -2079,7 +2136,7 @@ function init() {
 // 動作確認・拡張用
 window.MyCAD = {
   get doc() { return doc; }, set doc(d) { doc = normalize(d); afterDocLoad(true); },
-  view, st, render: renderNow, renderPaper, fit, setTool,
+  view, st, render: renderNow, renderPaper, fit, setTool, labelSpots,
 };
 init();
 })();
