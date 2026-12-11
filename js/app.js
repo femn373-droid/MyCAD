@@ -162,6 +162,7 @@ const st = {
   openMode: 'size', openOff: 0,   // 建具の幅の決め方：size=寸法指定 / ends=両端を指定 / fit=柱・壁の間に合わせる
   lineStyle: 'thin', wireType: 'ceiling', wallL: 60, wallR: 60, color: '', drawLayer: '', wireR: 4, wireCount: 2,
   wallMark: false, entry: false,
+  textSize: 3,   // 文字の大きさ（用紙上の mm＝印刷したときの文字の高さ）
 };
 const undoStack = [], redoStack = [];
 let fileHandle = null;
@@ -941,6 +942,12 @@ function drawPreview(c, g) {
     case 'wire':
       if (st.pts.length) drawWire(c, { type: 'wire', wtype: st.wireType, count: st.wireCount, r: st.wireR, pts: [...st.pts, p] }, g);
       break;
+    case 'text':   // 置く大きさの目安
+      if (st.mouseIn) {
+        c.translate(p.x, p.y); c.textAlign = 'left'; c.textBaseline = 'alphabetic'; c.globalAlpha = 0.5;
+        fillTextSafe(c, '文字', 0, 0, st.textSize * g.S);
+      }
+      break;
     case 'dim':
       if (st.pts.length === 1) {
         c.lineWidth = g.L(0.13);
@@ -1139,8 +1146,8 @@ function entDist(e, p) {
     }
     case 'text': {
       const s = (e.size || 3) * doc.scale, l = toLocal(e, p);
-      const inside = l.x >= 0 && l.x <= textWidth(e.text, s) && l.y >= -s && l.y <= s * 0.25;
-      return inside ? 0 : Infinity;
+      const dx = Math.max(-l.x, 0, l.x - textWidth(e.text, s)), dy = Math.max(-s - l.y, 0, l.y - s * 0.25);
+      return Math.hypot(dx, dy);   // 文字の枠からの距離（小さい文字もつかみやすく）
     }
   }
   return Infinity;
@@ -1213,7 +1220,7 @@ function toolClick(p) {
       break;
     case 'text': {
       const t = prompt('文字を入力してください', '');
-      if (t) { pushUndo(); addEntity({ type: 'text', layer: 'note', x: p.x, y: p.y, text: t, size: 3, rot: 0 }); changed(); }
+      if (t) { pushUndo(); addEntity({ type: 'text', layer: 'note', x: p.x, y: p.y, text: t, size: st.textSize, rot: 0 }); changed(); }
       break;
     }
     case 'sym': {
@@ -1364,7 +1371,7 @@ cv.addEventListener('dblclick', () => {
   }
   if (st.tool === 'select' && e && e.type === 'text' && isEditable(e)) {
     const t = prompt('文字', e.text);
-    if (t != null && t !== e.text) { pushUndo(); e.text = t; changed(); }
+    if (t != null && t.trim() && t !== e.text) { pushUndo(); e.text = t; changed(); }
   }
 });
 cv.addEventListener('contextmenu', ev => ev.preventDefault());
@@ -1563,6 +1570,21 @@ function textBox(value, onChange, attrs) {
   i.addEventListener('change', () => onChange(i.value));
   return i;
 }
+// 文字の大きさ：よく使う大きさのプルダウン＋数値入力（用紙上の mm）
+const TEXT_SIZES = [2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 10];
+function sizeBox(value, onChange) {
+  const wrap = el('span', { class: 'sizebox' });
+  const sel = el('select', {});
+  const num = el('input', { type: 'number', min: 0.5, step: 0.5, title: '用紙上の mm（印刷したときの文字の高さ）' });
+  for (const v of TEXT_SIZES) sel.append(el('option', { value: String(v) }, v + ' mm' + (v === 3 ? '（標準）' : '')));
+  sel.append(el('option', { value: '' }, 'その他'));
+  const show = v => { num.value = v; sel.value = TEXT_SIZES.includes(v) ? String(v) : ''; };
+  show(value);
+  sel.addEventListener('change', () => { if (sel.value) { show(+sel.value); onChange(+sel.value); } else num.focus(); });
+  num.addEventListener('change', () => { const v = parseFloat(num.value); if (!isNaN(v) && v > 0) { show(v); onChange(v); } else show(value); });
+  wrap.append(sel, num, el('span', { class: 'unit' }, 'mm'));
+  return wrap;
+}
 function numBox(value, onChange, attrs) {
   const i = el('input', Object.assign({ type: 'number' }, attrs || {}));
   i.value = value == null ? '' : value;
@@ -1704,6 +1726,10 @@ function toolProps(box, title) {
     box.append(row('右の厚さ', numBox(st.wallR, v => { st.wallR = Math.max(0, v); render(); }, { step: 5, min: 0 })));
     box.append(el('div', { class: 'empty' }, '壁芯から、描く方向に向かって左・右の厚さ (mm)'));
   }
+  if (st.tool === 'text') {
+    box.append(row('大きさ', sizeBox(st.textSize, v => { st.textSize = v; render(); })));
+    box.append(el('div', { class: 'empty' }, '印刷したときの文字の高さ（mm）。置いた後も、選択するとプロパティで大きさ・内容を変えられます'));
+  }
   if (st.tool === 'line') box.append(row('線種', selectBox(LINE_STYLES, st.lineStyle, v => { st.lineStyle = v; render(); })));
   if (st.tool === 'wire') {
     box.append(row('種類', selectBox(WIRE_TYPES, st.wireType, v => { st.wireType = v; render(); })));
@@ -1788,9 +1814,10 @@ function refreshProps() {
     }
     case 'text':
       title.textContent = '文字';
-      box.append(row('内容', textBox(e.text, v => set('text', v))));
-      box.append(row('大きさ', numBox(e.size || 3, v => set('size', v), { step: 0.5, min: 1 })));
+      box.append(row('内容', textBox(e.text, v => { if (v.trim()) set('text', v); else refreshProps(); })));
+      box.append(row('大きさ', sizeBox(e.size || 3, v => { st.textSize = v; set('size', v); })));
       box.append(row('回転°', numBox(e.rot || 0, v => set('rot', normDeg(v)), { step: 90 })));
+      box.append(el('div', { class: 'empty' }, '文字をダブルクリックしても内容を書き換えられます'));
       break;
     case 'sym': {
       const d = SYM[e.kind] || { name: e.kind };
