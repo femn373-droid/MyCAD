@@ -114,3 +114,7 @@ table.tally td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .setitem .name { flex: none; width: 92px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .setitem select { flex: 1; min-width: 0; }
 .setitem button { padding: 1px 6px; }
+.sizebox { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.sizebox select { flex: 1; min-width: 0; }
+.prop .sizebox input[type=number] { width: 56px; flex: none; }
+.sizebox .unit { color: var(--muted); font-size: 11px; }
