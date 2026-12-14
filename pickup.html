@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>配線器具 拾い表 - MyCAD</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/pickup.css">
+</head>
+<body>
+<header class="band">
+  <div class="top">
+    <div class="ttl">
+      <div data-mycad-nav>MyCAD</div>
+      <h1>配線器具 拾い表</h1>
+    </div>
+    <div class="pj">
+      <select id="pjSel" aria-label="物件"></select>
+      <button id="bNew">新規物件</button>
+      <button id="bDup">複製</button>
+      <button id="bDel" class="ghost">削除</button>
+      <button id="bUndo" class="ghost" title="元に戻す (Ctrl+Z)">元に戻す</button>
+      <button id="bExport" title="すべての物件と商品マスタをファイルに書き出す（バックアップ）">書き出し</button>
+      <button id="bImport" title="書き出したファイルを読み込む">読み込み</button>
+      <input type="file" id="importFile" accept=".json,application/json" hidden>
+      <span class="st" id="st">読み込み中…</span>
+    </div>
+  </div>
+  <div class="meta" id="meta">
+    <label>件名（施主名）<input id="m_name" data-m="name"></label>
+    <label>工事区分<input id="m_phase" data-m="phase" placeholder="1期工事分"></label>
+    <label>発注先<input id="m_supplier" data-m="supplier"></label>
+    <label>発注日<input id="m_date" data-m="date" type="date"></label>
+    <label>納期<input id="m_due" data-m="due"></label>
+    <label>担当<input id="m_staff" data-m="staff"></label>
+    <label>現場<input id="m_site" data-m="site"></label>
+    <label>シリーズ<select id="m_ser" data-ms="ser"></select></label>
+  </div>
+  <div id="sampleNote"></div>
+</header>
+<nav id="nav">
+  <a href="#input">拾い入力</a><a href="#panel">分電盤</a><a href="#extra">露出・その他</a><a href="#order">発注表・PDF</a><a href="#master">商品マスタ</a>
+</nav>
+<main id="main"></main>
+<div class="bar" id="bar"></div>
+<div id="stage" aria-hidden="true"></div>
+<datalist id="rooms"></datalist>
+<script src="js/nav.js"></script>
+<script src="js/pickup.js"></script>
+</body>
+</html>
