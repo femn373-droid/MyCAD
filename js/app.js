@@ -34,12 +34,15 @@ const DEFAULT_LAYERS = [
   { id: 'note', name: '文字', visible: true, locked: false, color: '#1a1a1a' },
 ];
 const HILITE = '#ff6d00';
-const SNAP_NAMES = { end: '端点', center: '中心', int: '交点', face: '面', mid: '中点', near: '線上', grid: 'グリッド', ortho: '直交' };
+const SNAP_NAMES = { end: '端点', center: '中心', int: '交点', face: '面', mid: '中点', near: '線上', grid: 'グリッド', ortho: '直交', angle: '15°刻み', angle2: '15°刻み・終点へ' };
 const HINTS = {
   select: 'クリックで選択／ドラッグで移動（傍記の文字をドラッグで傍記だけ移動）／何もない所をドラッグで画面移動／端点ドラッグで変形／Delete:削除 R:回転 F:反転',
   wall: 'クリックで連続壁／数値+Enterで長さ指定／右クリック・Escで終了／厚さは描く方向に向かって左・右',
   line: 'クリックで連続線／数値+Enterで長さ指定／右クリック・Escで終了／Shift:水平垂直',
   wire: 'クリックで経由点／ダブルクリック・Enter・右クリックで確定／記号の中心に吸着',
+  wireA: '始点（記号の中心など）をクリック',
+  wireB: '終点をクリック（始点と終点を先に決めて、あとから曲げる場所を決めます）',
+  wireBend: '左クリックで曲げる場所を追加（直前の点と終点から 15°刻み）／右クリック・Enter で確定／Shift:90°刻み／Ctrl:自由／Backspace:1つ戻す',
   dim: '1点目 → 2点目 → 寸法線の位置をクリック',
   text: 'クリックした位置に文字を配置',
   symPick: '取り付ける壁をクリック（壁以外の場所をクリックするとその場に配置）／R:回転 F:反転',
@@ -161,6 +164,7 @@ const st = {
   placePick: true, colFit: true, colSize: 120,
   openMode: 'size', openOff: 0,   // 建具の幅の決め方：size=寸法指定 / ends=両端を指定 / fit=柱・壁の間に合わせる
   lineStyle: 'thin', wireType: 'ceiling', wallL: 60, wallR: 60, color: '', drawLayer: '', wireR: 4, wireCount: 2,
+  wireMode: 'ends', wireEnd: null,   // 配線の描き方：ends=始点・終点を先に決めて曲げる場所を追加 / seq=順にたどる
   wallMark: false, entry: false,
   textSize: 3,   // 文字の大きさ（用紙上の mm＝印刷したときの文字の高さ）
 };
@@ -445,12 +449,35 @@ function updateCursor() {
   if (st.tool === 'sym') { placeCursor(placeDef()); return; }
   let s = st.ctrl ? { x: st.raw.x, y: st.raw.y, type: null } : snapAt(st.raw, { exclude: st.drag && st.drag.id });
   const b = basePoint();
+  if (st.tool === 'wire' && st.wireEnd && b && !st.ctrl) { st.snap = bendSnap(b, st.wireEnd, st.raw); st.cur = { x: st.snap.x, y: st.snap.y }; return; }
   if ((st.ortho || st.shift) && b) {
     const dx = s.x - b.x, dy = s.y - b.y;
     s = Math.abs(dx) >= Math.abs(dy) ? { x: s.x, y: b.y, type: 'ortho' } : { x: b.x, y: s.y, type: 'ortho' };
   }
   st.snap = s;
   st.cur = { x: s.x, y: s.y };
+}
+// 配線の曲げ地点：直前の点 q からの向きを 15°刻み（Shift・直交モードは 90°）にそろえる。
+// 終点 b からの向きも刻みに乗る点（2本の線の交点）がカーソルの近くにあれば、そこに吸着する
+function bendSnap(q, b, c) {
+  const step = (st.ortho || st.shift ? 90 : 15) * Math.PI / 180;
+  const dir = a => ({ x: Math.cos(a), y: Math.sin(a) });
+  const aq = Math.round(Math.atan2(c.y - q.y, c.x - q.x) / step) * step;
+  const ab = Math.round(Math.atan2(c.y - b.y, c.x - b.x) / step) * step;
+  let best = null;
+  for (const dq of [-1, 0, 1]) for (const db of [-1, 0, 1]) {
+    const u = dir(aq + dq * step), v = dir(ab + db * step);
+    const den = u.x * v.y - u.y * v.x;
+    if (Math.abs(den) < 1e-9) continue;
+    const wx = b.x - q.x, wy = b.y - q.y;
+    const t = (wx * v.y - wy * v.x) / den, s = (wx * u.y - wy * u.x) / den;
+    if (t < 1e-6 || s < 1e-6) continue;
+    const p = { x: q.x + u.x * t, y: q.y + u.y * t }, d = dist(p, c);
+    if (!best || d < best.d) best = { x: p.x, y: p.y, d, ga: aq + dq * step, gb: ab + db * step };
+  }
+  if (best && best.d <= 30 / view.z) return { x: best.x, y: best.y, type: 'angle2', ga: best.ga, gb: best.gb };
+  const u = dir(aq), t = Math.max(0, (c.x - q.x) * u.x + (c.y - q.y) * u.y);
+  return { x: q.x + u.x * t, y: q.y + u.y * t, type: 'angle', ga: aq, gb: ab };
 }
 // 記号を置く位置：壁に取り付けるか、自由に置くか
 function placeCursor(def) {
@@ -940,7 +967,22 @@ function drawPreview(c, g) {
       }
       break;
     case 'wire':
-      if (st.pts.length) drawWire(c, { type: 'wire', wtype: st.wireType, count: st.wireCount, r: st.wireR, pts: [...st.pts, p] }, g);
+      if (st.pts.length) {
+        const B = st.wireEnd;
+        const pts = B ? (dist(p, B) > 1e-6 ? [...st.pts, p, B] : [...st.pts, B]) : [...st.pts, p];
+        drawWire(c, { type: 'wire', wtype: st.wireType, count: st.wireCount, r: st.wireR, pts }, g);
+        c.save(); c.strokeStyle = HILITE; c.lineWidth = 1.5 / g.px;
+        if (B && st.snap && (st.snap.type === 'angle' || st.snap.type === 'angle2')) {   // 15°刻みのガイド線
+          const q = st.pts[st.pts.length - 1], L = 4000 / g.px;
+          c.save(); c.globalAlpha = 0.85; c.lineWidth = 1.2 / g.px; c.setLineDash([6 / g.px, 4 / g.px]);
+          for (const [o, a] of [[q, st.snap.ga], [B, st.snap.gb]]) {
+            c.beginPath(); c.moveTo(o.x, o.y); c.lineTo(o.x + Math.cos(a) * L, o.y + Math.sin(a) * L); c.stroke();
+          }
+          c.restore();
+        }
+        for (const q of B ? [st.pts[0], B] : [st.pts[0]]) { c.beginPath(); c.arc(q.x, q.y, 6 / g.px, 0, Math.PI * 2); c.stroke(); }
+        c.restore();
+      }
       break;
     case 'text':   // 置く大きさの目安
       if (st.mouseIn) {
@@ -1175,7 +1217,7 @@ function vertexHit(e, p, tol) {
 /* ---------- 道具 ---------- */
 function setTool(t, kind) {
   const wasSym = st.tool === 'sym';
-  st.tool = t; st.pts = []; st.input = '';
+  st.tool = t; st.pts = []; st.wireEnd = null; st.input = '';
   if (t === 'sym') {
     const d = SYM[kind];
     const keepLock = wasSym && d.wall ? st.place.lockId : null;   // 同じ壁に続けて別の記号を付けられる
@@ -1200,6 +1242,15 @@ function toolClick(p) {
       st.pts = [{ x: p.x, y: p.y }];
       break;
     case 'wire': {
+      if (st.wireMode === 'ends') {
+        if (!st.pts.length) st.pts.push({ x: p.x, y: p.y });
+        else if (!st.wireEnd) { if (dist(st.pts[0], p) > 1e-6) st.wireEnd = { x: p.x, y: p.y }; }
+        else {
+          const last = st.pts[st.pts.length - 1];
+          if (dist(last, p) > 1e-6 && dist(st.wireEnd, p) > 1e-6) st.pts.push({ x: p.x, y: p.y });
+        }
+        break;
+      }
       const last = st.pts[st.pts.length - 1];
       if (!last || dist(last, p) > 1e-6) st.pts.push({ x: p.x, y: p.y });
       // 記号の中心で終われば自動で確定（始点以外）
@@ -1249,7 +1300,9 @@ function toolClick(p) {
   updateCursor(); updateStatus(); render();
 }
 function finishWire() {
-  const pts = st.pts.filter((p, i, a) => i === 0 || dist(p, a[i - 1]) > 1e-6);
+  const all = st.wireMode === 'ends' ? (st.wireEnd ? [...st.pts, st.wireEnd] : []) : st.pts;
+  st.wireEnd = null;
+  const pts = all.filter((p, i, a) => i === 0 || dist(p, a[i - 1]) > 1e-6);
   if (pts.length >= 2) {
     pushUndo();
     addEntity({ type: 'wire', layer: 'elec', wtype: st.wireType, count: st.wireCount, r: st.wireR, pts });
@@ -1260,7 +1313,7 @@ function finishWire() {
 }
 function finishOrCancel() {
   if (st.tool === 'wire' && st.pts.length) finishWire();
-  else if (st.pts.length) st.pts = [];
+  else if (st.pts.length) { st.pts = []; st.wireEnd = null; }
   else if (st.tool === 'sym' && st.place.t1 != null) { st.place.t1 = null; updateCursor(); }
   else if (st.tool === 'sym' && st.place.lockId != null) { st.place.lockId = null; refreshProps(); updateCursor(); }
   else if (st.tool !== 'select') { setTool('select'); return; }
@@ -1270,7 +1323,7 @@ function finishOrCancel() {
 }
 function escape() {
   if (st.input) st.input = '';
-  else if (st.pts.length) st.pts = [];
+  else if (st.pts.length) { st.pts = []; st.wireEnd = null; }
   else if (st.tool === 'sym' && st.place.t1 != null) { st.place.t1 = null; updateCursor(); }
   else if (st.tool === 'sym' && st.place.lockId != null) { st.place.lockId = null; refreshProps(); updateCursor(); }
   else if (st.tool !== 'select') { setTool('select'); return; }
@@ -1492,6 +1545,10 @@ window.addEventListener('keydown', ev => {
   if (k === 'Backspace' && st.input) { st.input = st.input.slice(0, -1); updateStatus(); render(); ev.preventDefault(); return; }
   if (k === 'Enter') { if (st.input) applyInput(); else finishOrCancel(); ev.preventDefault(); return; }
   if (k === 'Escape') { escape(); return; }
+  if (k === 'Backspace' && st.tool === 'wire' && st.pts.length) {   // 描いている配線を1つ戻す
+    if (st.pts.length > 1) st.pts.pop(); else if (st.wireEnd) st.wireEnd = null; else st.pts = [];
+    updateCursor(); updateStatus(); render(); ev.preventDefault(); return;
+  }
   if (k === 'Delete' || k === 'Backspace') { deleteSel(); ev.preventDefault(); return; }
   if (k === 'F3') { toggle('osnap'); ev.preventDefault(); return; }
   if (k === 'F8') { toggle('ortho'); ev.preventDefault(); return; }
@@ -1522,6 +1579,7 @@ function updateToolUI() {
   $('#orthoBtn').classList.toggle('on', st.ortho);
 }
 function hintFor() {
+  if (st.tool === 'wire' && st.wireMode === 'ends') return !st.pts.length ? HINTS.wireA : !st.wireEnd ? HINTS.wireB : HINTS.wireBend;
   if (st.tool !== 'sym') return HINTS[st.tool] || '';
   const d = SYM[st.place.kind];
   if (!d.wall) return HINTS.symFree + '／Ctrl押下中はスナップ無効';
@@ -1732,9 +1790,12 @@ function toolProps(box, title) {
   }
   if (st.tool === 'line') box.append(row('線種', selectBox(LINE_STYLES, st.lineStyle, v => { st.lineStyle = v; render(); })));
   if (st.tool === 'wire') {
+    box.append(row('描き方', selectBox({ ends: '始点・終点 → 曲げ', seq: '順にたどる' }, st.wireMode,
+      v => { st.wireMode = v; st.pts = []; st.wireEnd = null; refreshProps(); updateCursor(); updateStatus(); render(); })));
     box.append(row('種類', selectBox(WIRE_TYPES, st.wireType, v => { st.wireType = v; render(); })));
     box.append(row('電線本数', numBox(st.wireCount, v => { st.wireCount = Math.max(1, Math.round(v)); render(); }, { min: 1, max: 9, step: 1 })));
     box.append(row('角の丸み', numBox(st.wireR, v => { st.wireR = Math.max(0, v); render(); }, { min: 0, step: 1, title: '用紙上の半径 mm' })));
+    if (st.wireMode === 'ends') box.append(el('div', { class: 'empty' }, '始点と終点をクリックしてから、曲げる場所を左クリックで足していきます（右クリックで確定）。曲げる場所は直前の点と終点から 15°刻みの向きにそろうので、線が中途半端に傾きません'));
     box.append(el('div', { class: 'empty' }, '先に描いた配線と交わる所は、後から描いた配線が切れて表示されます'));
   }
   box.append(el('hr', { class: 'sep' }));
