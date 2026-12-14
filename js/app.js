@@ -14,7 +14,9 @@ const WIRE_TYPES = { ceiling: '天井隠ぺい', floor: '床隠ぺい', exposed:
 const WIRE_DASH = { ceiling: [], floor: [2, 1], exposed: [0.3, 0.8], under: [3, 0.8, 0.4, 0.8] };
 // 'wall' は v0.1 の「壁（太線）」との互換のため、太線として残す
 // 配線省略の矢印の形
-const ARROWS = { north: '方位記号風', tri: '三角', half: '片三角' };
+// 矢印の形（配線省略・線の矢印で共通）
+const ARROWS = { half: '片矢印（塗り）', hook: '片矢印（レ形）', tri: '三角', north: '方位記号風' };
+const ARROW_AT = { none: 'なし', end: '終点', start: '始点', both: '両端' };
 const LINE_STYLES = { thin: '細線', wall: '太線', dash: '破線', chain: '一点鎖線' };
 const LINE_W = { thin: 0.18, wall: 0.5, dash: 0.18, chain: 0.18 };
 const LINE_DASH = { thin: [], wall: [], dash: [2, 1], chain: [4, 1, 0.5, 1] };
@@ -168,7 +170,8 @@ const st = {
   openMode: 'size', openOff: 0,   // 建具の幅の決め方：size=寸法指定 / ends=両端を指定 / fit=柱・壁の間に合わせる
   lineStyle: 'thin', wireType: 'ceiling', wallL: 60, wallR: 60, color: '', drawLayer: '', wireR: 4, wireCount: 2,
   wireMode: 'ends', wireEnd: null,
-  wireOmit: false, wireArrow: 'north',   // 配線省略：最後に左クリックした点で矢印を付けて止める   // 配線の描き方：ends=始点・終点を先に決めて曲げる場所を追加 / seq=順にたどる
+  wireOmit: false, wireArrow: 'half',
+  lineArrowAt: 'none', lineArrow: 'hook',   // 線の矢印：付ける端と形   // 配線省略：最後に左クリックした点で矢印を付けて止める   // 配線の描き方：ends=始点・終点を先に決めて曲げる場所を追加 / seq=順にたどる
   wallMark: false, entry: false,
   textSize: 3,   // 文字の大きさ（用紙上の mm＝印刷したときの文字の高さ）
 };
@@ -628,7 +631,18 @@ function drawEntity(c, e, g, col) {
       c.lineWidth = g.L(LINE_W[s] || 0.18);
       c.setLineDash((LINE_DASH[s] || []).map(v => v * g.S));
       if ((LINE_DASH[s] || []).length) c.lineCap = 'butt';
-      c.beginPath(); c.moveTo(e.x1, e.y1); c.lineTo(e.x2, e.y2); c.stroke();
+      let a = { x: e.x1, y: e.y1 }, b = { x: e.x2, y: e.y2 };
+      const at = e.arrowAt || 'none', heads = [];
+      if (at !== 'none') {   // 矢印：塗りの矢印は付け根まで線を縮める
+        const k = e.arrow || 'hook', len = dist(a, b);
+        const A2 = (at === 'end' || at === 'both') ? arrowGeom(a, b, k, g.S) : null;
+        const A1 = (at === 'start' || at === 'both') ? arrowGeom(b, a, k, g.S) : null;
+        const room = (A1 ? A1.cutLen : 0) + (A2 ? A2.cutLen : 0);
+        if (A2) { heads.push(A2); if (len > room * 1.2) b = A2.base; }
+        if (A1) { heads.push(A1); if (len > room * 1.2) a = A1.base; }
+      }
+      c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke();
+      for (const A of heads) drawArrow(c, A, g, null, Math.min(LINE_W[s] || 0.18, 0.25));
       break;
     }
     case 'wire': drawWire(c, e, g); break;
@@ -700,7 +714,7 @@ function drawWireBody(c, e, g) {
   if (P.length < 2) return;
   let A = null, line = P;
   if (omit) {   // 矢印の付け根で線を止める
-    A = arrowGeom(P[P.length - 2], P[P.length - 1], e.arrow || 'north', S);
+    A = arrowGeom(P[P.length - 2], P[P.length - 1], e.arrow || 'half', S);
     if (A && dist(P[P.length - 2], P[P.length - 1]) > A.cutLen * 1.2) line = [...P.slice(0, -1), A.base];
   }
   c.lineWidth = g.L(0.3);
@@ -744,18 +758,25 @@ function arrowGeom(a, t, kind, S) {
     const L = 4.2, W = 1.3;
     return { kind, t, u, n, S, L, left: at(L, W), right: at(L, -W), notch: at(L * 0.72, 0), base: at(L * 0.72, 0), cutLen: L };
   }
+  if (kind === 'hook') {   // 出入り口の印と同じ「レ」の形：線は先端まで、片側にだけ短いはね
+    const L = 2.4, W = 1.5;
+    return { kind, t, u, n, S, L, left: at(L, W), base: t, cutLen: 0 };
+  }
   const L = 3.0, W = kind === 'half' ? 1.3 : 1.1;
   return { kind, t, u, n, S, L, left: at(L, W), right: at(L, -W), base: at(L, 0), cutLen: L };
 }
-function drawArrow(c, A, g, text) {
+function drawArrow(c, A, g, text, lw) {
   const { t } = A;
   c.save();
   c.setLineDash([]); c.lineJoin = 'miter';
-  c.lineWidth = g.L(0.25);
+  c.lineWidth = g.L(lw || 0.25);
   if (A.kind === 'north') {
     c.beginPath(); c.moveTo(t.x, t.y); c.lineTo(A.left.x, A.left.y); c.lineTo(A.notch.x, A.notch.y); c.closePath(); c.fill(); c.stroke();
     c.beginPath(); c.moveTo(t.x, t.y); c.lineTo(A.right.x, A.right.y); c.lineTo(A.notch.x, A.notch.y); c.closePath();
     c.save(); c.fillStyle = g.bg || '#fff'; c.fill(); c.restore(); c.stroke();
+  } else if (A.kind === 'hook') {
+    c.lineJoin = 'round';
+    c.beginPath(); c.moveTo(t.x, t.y); c.lineTo(A.left.x, A.left.y); c.stroke();
   } else if (A.kind === 'half') {
     c.beginPath(); c.moveTo(t.x, t.y); c.lineTo(A.left.x, A.left.y); c.lineTo(A.base.x, A.base.y); c.closePath(); c.fill(); c.stroke();
   } else {
@@ -1020,7 +1041,7 @@ function drawPreview(c, g) {
     case 'line':
       if (st.pts.length) {
         const a = st.pts[st.pts.length - 1];
-        drawEntity(c, { type: 'line', style: st.lineStyle, x1: a.x, y1: a.y, x2: p.x, y2: p.y }, g, col);
+        drawEntity(c, { type: 'line', style: st.lineStyle, arrowAt: st.lineArrowAt, arrow: st.lineArrow, x1: a.x, y1: a.y, x2: p.x, y2: p.y }, g, col);
       }
       break;
     case 'wire':
@@ -1309,7 +1330,11 @@ function toolClick(p) {
         if (dist(a, p) > 1e-6) {
           pushUndo();
           if (st.tool === 'wall') addEntity({ type: 'wall', layer: 'arch', x1: a.x, y1: a.y, x2: p.x, y2: p.y, tl: st.wallL, tr: st.wallR });
-          else addEntity({ type: 'line', layer: 'arch', style: st.lineStyle, x1: a.x, y1: a.y, x2: p.x, y2: p.y });
+          else {
+            const ln = { type: 'line', layer: 'arch', style: st.lineStyle, x1: a.x, y1: a.y, x2: p.x, y2: p.y };
+            if (st.lineArrowAt !== 'none') { ln.arrowAt = st.lineArrowAt; ln.arrow = st.lineArrow; }
+            addEntity(ln);
+          }
           changed();
         }
       }
@@ -1874,7 +1899,14 @@ function toolProps(box, title) {
     box.append(row('大きさ', sizeBox(st.textSize, v => { st.textSize = v; render(); })));
     box.append(el('div', { class: 'empty' }, '印刷したときの文字の高さ（mm）。置いた後も、選択するとプロパティで大きさ・内容を変えられます'));
   }
-  if (st.tool === 'line') box.append(row('線種', selectBox(LINE_STYLES, st.lineStyle, v => { st.lineStyle = v; render(); })));
+  if (st.tool === 'line') {
+    box.append(row('線種', selectBox(LINE_STYLES, st.lineStyle, v => { st.lineStyle = v; render(); })));
+    box.append(row('矢印', selectBox(ARROW_AT, st.lineArrowAt, v => { st.lineArrowAt = v; refreshProps(); render(); })));
+    if (st.lineArrowAt !== 'none') {
+      box.append(row('矢印の形', selectBox(ARROWS, st.lineArrow, v => { st.lineArrow = v; render(); })));
+      box.append(el('div', { class: 'empty' }, '注釈の引き出し線などに。「始点」は最初にクリックした側（指し示す物の側）に矢印が付きます'));
+    }
+  }
   if (st.tool === 'wire') {
     box.append(row('描き方', selectBox({ ends: '始点・終点 → 曲げ', seq: '順にたどる' }, st.wireMode,
       v => { st.wireMode = v; st.pts = []; st.wireEnd = null; refreshProps(); updateCursor(); updateStatus(); render(); })));
@@ -1949,6 +1981,12 @@ function refreshProps() {
     case 'line':
       title.textContent = '線';
       box.append(row('線種', selectBox(LINE_STYLES, e.style || 'thin', v => set('style', v))));
+      box.append(row('矢印', selectBox(ARROW_AT, e.arrowAt || 'none', v => {
+        pushUndo();
+        if (v === 'none') { delete e.arrowAt; delete e.arrow; } else { e.arrowAt = v; e.arrow = e.arrow || st.lineArrow; }
+        changed();
+      })));
+      if (e.arrowAt && e.arrowAt !== 'none') box.append(row('矢印の形', selectBox(ARROWS, e.arrow || 'hook', v => { st.lineArrow = v; set('arrow', v); })));
       box.append(row('長さ', el('span', {}, `${Math.round(dist({ x: e.x1, y: e.y1 }, { x: e.x2, y: e.y2 }))} mm`)));
       break;
     case 'wire':
@@ -1968,7 +2006,7 @@ function refreshProps() {
         changed();
       } })));
       if (isOmitted(e)) {
-        box.append(row('矢印の形', selectBox(ARROWS, e.arrow || 'north', v => { st.wireArrow = v; set('arrow', v); })));
+        box.append(row('矢印の形', selectBox(ARROWS, e.arrow || 'half', v => { st.wireArrow = v; set('arrow', v); })));
         box.append(row('留め地点', el('div', { class: 'inline' },
           el('button', { type: 'button', disabled: e.cut <= 1, title: '矢印を始点側の曲げ地点へ', onclick: ev => { ev.preventDefault(); set('cut', e.cut - 1); } }, '◀ 始点側'),
           el('button', { type: 'button', disabled: e.cut >= e.pts.length - 1, title: '矢印を終点側の曲げ地点へ', onclick: ev => { ev.preventDefault(); set('cut', e.cut + 1); } }, '終点側 ▶'))));
