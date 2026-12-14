@@ -13,6 +13,8 @@ const PAPER = { A4: [297, 210], A3: [420, 297], A2: [594, 420] };
 const WIRE_TYPES = { ceiling: '天井隠ぺい', floor: '床隠ぺい', exposed: '露出', under: '地中埋設' };
 const WIRE_DASH = { ceiling: [], floor: [2, 1], exposed: [0.3, 0.8], under: [3, 0.8, 0.4, 0.8] };
 // 'wall' は v0.1 の「壁（太線）」との互換のため、太線として残す
+// 配線省略の矢印の形
+const ARROWS = { north: '方位記号風', tri: '三角', half: '片三角' };
 const LINE_STYLES = { thin: '細線', wall: '太線', dash: '破線', chain: '一点鎖線' };
 const LINE_W = { thin: 0.18, wall: 0.5, dash: 0.18, chain: 0.18 };
 const LINE_DASH = { thin: [], wall: [], dash: [2, 1], chain: [4, 1, 0.5, 1] };
@@ -42,6 +44,7 @@ const HINTS = {
   wire: 'クリックで経由点／ダブルクリック・Enter・右クリックで確定／記号の中心に吸着',
   wireA: '始点（記号の中心など）をクリック',
   wireB: '終点をクリック（始点と終点を先に決めて、あとから曲げる場所を決めます）',
+  wireOmit: '配線省略：左クリックした最後の点に矢印を付けて止めます（その先は省略、データ上は終点につながったまま）／右クリック・Enter で確定／Backspace:1つ戻す',
   wireBend: '左クリックで曲げる場所を追加（直前の点と終点から 15°刻み）／右クリック・Enter で確定／Shift:90°刻み／Ctrl:自由／Backspace:1つ戻す',
   dim: '1点目 → 2点目 → 寸法線の位置をクリック',
   text: 'クリックした位置に文字を配置',
@@ -164,7 +167,8 @@ const st = {
   placePick: true, colFit: true, colSize: 120,
   openMode: 'size', openOff: 0,   // 建具の幅の決め方：size=寸法指定 / ends=両端を指定 / fit=柱・壁の間に合わせる
   lineStyle: 'thin', wireType: 'ceiling', wallL: 60, wallR: 60, color: '', drawLayer: '', wireR: 4, wireCount: 2,
-  wireMode: 'ends', wireEnd: null,   // 配線の描き方：ends=始点・終点を先に決めて曲げる場所を追加 / seq=順にたどる
+  wireMode: 'ends', wireEnd: null,
+  wireOmit: false, wireArrow: 'north',   // 配線省略：最後に左クリックした点で矢印を付けて止める   // 配線の描き方：ends=始点・終点を先に決めて曲げる場所を追加 / seq=順にたどる
   wallMark: false, entry: false,
   textSize: 3,   // 文字の大きさ（用紙上の mm＝印刷したときの文字の高さ）
 };
@@ -214,11 +218,15 @@ function segsOf(e) {
   if (e.type === 'line' || e.type === 'wall') return [[{ x: e.x1, y: e.y1 }, { x: e.x2, y: e.y2 }]];
   if (e.type === 'wire') {
     const r = [];
-    for (let i = 0; i < e.pts.length - 1; i++) r.push([e.pts[i], e.pts[i + 1]]);
+    const P = visPts(e);
+    for (let i = 0; i < P.length - 1; i++) r.push([P[i], P[i + 1]]);
     return r;
   }
   return [];
 }
+// 配線省略：e.cut は留め地点の番号。見た目は pts[0..cut] まで（その先はデータ上だけつながっている）
+const isOmitted = e => e.type === 'wire' && e.cut != null && e.cut >= 1 && e.cut < e.pts.length;
+const visPts = e => (isOmitted(e) ? e.pts.slice(0, e.cut + 1) : e.pts);
 function keyPts(e) {
   switch (e.type) {
     case 'line': case 'wall': case 'dim': return [{ x: e.x1, y: e.y1 }, { x: e.x2, y: e.y2 }];
@@ -423,7 +431,7 @@ function snapAt(p, opt = {}) {
     for (const e of doc.entities) {
       if (!isVisible(e) || e.id === opt.exclude) continue;
       if (e.type === 'sym') { for (const q of e.kind === 'set' ? setCenters(e) : [{ x: e.x, y: e.y }]) take(q, 'center'); continue; }
-      for (const q of keyPts(e)) take(q, 'end');
+      for (const q of e.type === 'wire' ? visPts(e) : keyPts(e)) take(q, 'end');
       for (const [a, b] of segsOf(e)) {
         take({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, 'mid');
         if (distToSeg(p, a, b).d <= tol) near.push([a, b]);
@@ -658,10 +666,11 @@ function wireGaps(e, S) {
   for (let k = 0; k < idx; k++) {
     const o = doc.entities[k];
     if (o.type !== 'wire' || o === e || !isVisible(o) || o.pts.length < 2) continue;
-    const ends = [e.pts[0], e.pts[e.pts.length - 1], o.pts[0], o.pts[o.pts.length - 1]];
-    for (let i = 0; i < e.pts.length - 1; i++)
-      for (let j = 0; j < o.pts.length - 1; j++) {
-        const q = segInter(e.pts[i], e.pts[i + 1], o.pts[j], o.pts[j + 1]);
+    const E = visPts(e), O = visPts(o);
+    const ends = [E[0], E[E.length - 1], O[0], O[O.length - 1]];
+    for (let i = 0; i < E.length - 1; i++)
+      for (let j = 0; j < O.length - 1; j++) {
+        const q = segInter(E[i], E[i + 1], O[j], O[j + 1]);
         if (q && ends.every(p => dist(p, q) > near)) out.push(q);
       }
   }
@@ -674,7 +683,7 @@ function drawWire(c, e, g) {
   if (gaps.length) {
     c.save();
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const p of e.pts) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+    for (const p of visPts(e)) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
     const m = 10 * S, R = 1.2 * S;
     c.beginPath();
     c.rect(x0 - m, y0 - m, x1 - x0 + 2 * m, y1 - y0 + 2 * m);
@@ -686,20 +695,29 @@ function drawWire(c, e, g) {
 }
 function drawWireBody(c, e, g) {
   const S = g.S;
+  const omit = isOmitted(e);
+  const P = visPts(e);
+  if (P.length < 2) return;
+  let A = null, line = P;
+  if (omit) {   // 矢印の付け根で線を止める
+    A = arrowGeom(P[P.length - 2], P[P.length - 1], e.arrow || 'north', S);
+    if (A && dist(P[P.length - 2], P[P.length - 1]) > A.cutLen * 1.2) line = [...P.slice(0, -1), A.base];
+  }
   c.lineWidth = g.L(0.3);
   c.setLineDash((WIRE_DASH[e.wtype] || []).map(v => v * S));
   c.beginPath();
-  wirePath(c, e.pts, (e.r ?? 4) * S);
+  wirePath(c, line, (e.r ?? 4) * S);
   c.stroke();
   c.setLineDash([]);
+  if (A) drawArrow(c, A, g, e.omitText);
   const n = e.count || 2;
   if (n >= 3) {  // 電線本数：3本以上は斜線で表す
     let bi = 0, bl = -1;
-    for (let i = 0; i < e.pts.length - 1; i++) {
-      const l = dist(e.pts[i], e.pts[i + 1]);
+    for (let i = 0; i < P.length - 1; i++) {
+      const l = dist(P[i], P[i + 1]);
       if (l > bl) { bl = l; bi = i; }
     }
-    const a = e.pts[bi], b = e.pts[bi + 1];
+    const a = P[bi], b = P[bi + 1];
     if (bl < 1e-6) return;
     const u = { x: (b.x - a.x) / bl, y: (b.y - a.y) / bl };
     const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
@@ -715,6 +733,45 @@ function drawWireBody(c, e, g) {
     }
     c.stroke();
   }
+}
+// 配線省略の矢印。a→t の向きで、先端が留め地点 t。寸法は用紙上の mm
+function arrowGeom(a, t, kind, S) {
+  const l = dist(a, t);
+  if (l < 1e-6) return null;
+  const u = { x: (t.x - a.x) / l, y: (t.y - a.y) / l }, n = { x: -u.y, y: u.x };
+  const at = (k, w) => ({ x: t.x - u.x * k * S + n.x * w * S, y: t.y - u.y * k * S + n.y * w * S });
+  if (kind === 'north') {   // 方位記号のような細長い矢印：片側を塗り、片側は輪郭だけ。根元に切り欠き
+    const L = 4.2, W = 1.3;
+    return { kind, t, u, n, S, L, left: at(L, W), right: at(L, -W), notch: at(L * 0.72, 0), base: at(L * 0.72, 0), cutLen: L };
+  }
+  const L = 3.0, W = kind === 'half' ? 1.3 : 1.1;
+  return { kind, t, u, n, S, L, left: at(L, W), right: at(L, -W), base: at(L, 0), cutLen: L };
+}
+function drawArrow(c, A, g, text) {
+  const { t } = A;
+  c.save();
+  c.setLineDash([]); c.lineJoin = 'miter';
+  c.lineWidth = g.L(0.25);
+  if (A.kind === 'north') {
+    c.beginPath(); c.moveTo(t.x, t.y); c.lineTo(A.left.x, A.left.y); c.lineTo(A.notch.x, A.notch.y); c.closePath(); c.fill(); c.stroke();
+    c.beginPath(); c.moveTo(t.x, t.y); c.lineTo(A.right.x, A.right.y); c.lineTo(A.notch.x, A.notch.y); c.closePath();
+    c.save(); c.fillStyle = g.bg || '#fff'; c.fill(); c.restore(); c.stroke();
+  } else if (A.kind === 'half') {
+    c.beginPath(); c.moveTo(t.x, t.y); c.lineTo(A.left.x, A.left.y); c.lineTo(A.base.x, A.base.y); c.closePath(); c.fill(); c.stroke();
+  } else {
+    c.beginPath(); c.moveTo(t.x, t.y); c.lineTo(A.left.x, A.left.y); c.lineTo(A.right.x, A.right.y); c.closePath(); c.fill(); c.stroke();
+  }
+  if (text) {   // 行き先の傍記（例：分電盤へ）。矢印の先に置く
+    const sz = 2.5 * A.S, gap = 1.0 * A.S, u = A.u;
+    let x = t.x + u.x * gap, y = t.y + u.y * gap;
+    if (Math.abs(u.x) >= Math.abs(u.y)) {
+      c.textAlign = u.x > 0 ? 'left' : 'right'; c.textBaseline = 'middle';
+    } else {
+      c.textAlign = 'center'; c.textBaseline = u.y > 0 ? 'top' : 'bottom';
+    }
+    fillTextSafe(c, text, x, y, sz);
+  }
+  c.restore();
 }
 /* ---------- 器具セット ---------- */
 const isDevice = k => SYM[k] && SYM[k].group === '配線器具' && !SYM[k].hidden;
@@ -969,8 +1026,19 @@ function drawPreview(c, g) {
     case 'wire':
       if (st.pts.length) {
         const B = st.wireEnd;
-        const pts = B ? (dist(p, B) > 1e-6 ? [...st.pts, p, B] : [...st.pts, B]) : [...st.pts, p];
-        drawWire(c, { type: 'wire', wtype: st.wireType, count: st.wireCount, r: st.wireR, pts }, g);
+        if (B && omitDrawing()) {   // 配線省略：最後に左クリックした点で矢印。カーソルの所は次の曲げ候補として薄く出す
+          const cut = st.pts.length - 1;
+          if (cut >= 1) drawWire(c, { type: 'wire', wtype: st.wireType, count: st.wireCount, r: st.wireR, pts: [...st.pts, B], cut, arrow: st.wireArrow }, g);
+          c.save(); c.strokeStyle = HILITE; c.globalAlpha = 0.6; c.lineWidth = 1.2 / g.px; c.setLineDash([6 / g.px, 4 / g.px]);
+          const q = st.pts[st.pts.length - 1];
+          c.beginPath(); c.moveTo(q.x, q.y);
+          if (dist(p, B) > 1e-6) c.lineTo(p.x, p.y);
+          c.lineTo(B.x, B.y); c.stroke();
+          c.restore();
+        } else {
+          const pts = B ? (dist(p, B) > 1e-6 ? [...st.pts, p, B] : [...st.pts, B]) : [...st.pts, p];
+          drawWire(c, { type: 'wire', wtype: st.wireType, count: st.wireCount, r: st.wireR, pts }, g);
+        }
         c.save(); c.strokeStyle = HILITE; c.lineWidth = 1.5 / g.px;
         if (B && st.snap && (st.snap.type === 'angle' || st.snap.type === 'angle2')) {   // 15°刻みのガイド線
           const q = st.pts[st.pts.length - 1], L = 4000 / g.px;
@@ -1099,6 +1167,12 @@ function renderNow() {
   if (st.tool === 'erase' && !e && st.mouseIn) {
     const h = hitTest(st.raw, 8 / view.z);
     if (h) { ctx.save(); ctx.globalAlpha = 0.6; drawEntity(ctx, h, g, '#d32f2f'); ctx.restore(); }
+  }
+  if (e && isOmitted(e) && isVisible(e)) {   // 省略した配線の先：画面だけ薄い点線で（印刷されない）
+    ctx.save(); ctx.strokeStyle = HILITE; ctx.globalAlpha = 0.55; ctx.lineWidth = 1.2 / view.z; ctx.setLineDash([6 / view.z, 4 / view.z]);
+    ctx.beginPath(); ctx.moveTo(e.pts[e.cut].x, e.pts[e.cut].y);
+    for (let i = e.cut + 1; i < e.pts.length; i++) ctx.lineTo(e.pts[i].x, e.pts[i].y);
+    ctx.stroke(); ctx.restore();
   }
   if (e && e.type === 'sym' && isVisible(e) && st.tool === 'select') {   // 動かした傍記：元の位置から点線（画面だけ）
     ctx.save(); ctx.strokeStyle = HILITE; ctx.lineWidth = 1 / view.z; ctx.setLineDash([3 / view.z, 3 / view.z]);
@@ -1299,13 +1373,21 @@ function toolClick(p) {
   }
   updateCursor(); updateStatus(); render();
 }
+const omitDrawing = () => st.tool === 'wire' && st.wireMode === 'ends' && st.wireOmit;
 function finishWire() {
+  if (omitDrawing() && st.wireEnd && st.pts.length < 2) {   // 留め地点がまだない
+    toast('配線省略：矢印で止める場所を左クリックしてから、右クリックで確定してください');
+    return;
+  }
+  const omit = omitDrawing() && st.wireEnd;
   const all = st.wireMode === 'ends' ? (st.wireEnd ? [...st.pts, st.wireEnd] : []) : st.pts;
   st.wireEnd = null;
   const pts = all.filter((p, i, a) => i === 0 || dist(p, a[i - 1]) > 1e-6);
   if (pts.length >= 2) {
     pushUndo();
-    addEntity({ type: 'wire', layer: 'elec', wtype: st.wireType, count: st.wireCount, r: st.wireR, pts });
+    const e = { type: 'wire', layer: 'elec', wtype: st.wireType, count: st.wireCount, r: st.wireR, pts };
+    if (omit && pts.length >= 3) { e.cut = pts.length - 2; e.arrow = st.wireArrow; }
+    addEntity(e);
     changed();
   }
   st.pts = [];
@@ -1343,7 +1425,9 @@ function deleteSel() {
   const e = selEnt();
   if (!e || !isEditable(e)) return;
   if (e.type === 'wire' && st.vsel != null && e.pts.length > 2 && st.vsel > 0 && st.vsel < e.pts.length - 1) {
-    pushUndo(); e.pts.splice(st.vsel, 1); st.vsel = null; changed(); return;   // 中継点だけ消す
+    pushUndo(); e.pts.splice(st.vsel, 1);   // 中継点だけ消す
+    if (e.cut != null && st.vsel <= e.cut) { e.cut--; if (e.cut < 1) { delete e.cut; delete e.arrow; delete e.omitText; } }
+    st.vsel = null; changed(); return;
   }
   pushUndo();
   doc.entities = doc.entities.filter(x => x !== e);
@@ -1418,7 +1502,9 @@ cv.addEventListener('dblclick', () => {
     }
     if (bi >= 0 && bd <= tol) {
       const q = st.snap && st.snap.type ? { x: st.cur.x, y: st.cur.y } : bq;
-      pushUndo(); e.pts.splice(bi + 1, 0, { x: q.x, y: q.y }); st.vsel = bi + 1; changed();
+      pushUndo(); e.pts.splice(bi + 1, 0, { x: q.x, y: q.y }); st.vsel = bi + 1;
+      if (e.cut != null && bi + 1 <= e.cut) e.cut++;
+      changed();
     }
     return;
   }
@@ -1579,7 +1665,7 @@ function updateToolUI() {
   $('#orthoBtn').classList.toggle('on', st.ortho);
 }
 function hintFor() {
-  if (st.tool === 'wire' && st.wireMode === 'ends') return !st.pts.length ? HINTS.wireA : !st.wireEnd ? HINTS.wireB : HINTS.wireBend;
+  if (st.tool === 'wire' && st.wireMode === 'ends') return !st.pts.length ? HINTS.wireA : !st.wireEnd ? HINTS.wireB : st.wireOmit ? HINTS.wireOmit : HINTS.wireBend;
   if (st.tool !== 'sym') return HINTS[st.tool] || '';
   const d = SYM[st.place.kind];
   if (!d.wall) return HINTS.symFree + '／Ctrl押下中はスナップ無効';
@@ -1795,6 +1881,13 @@ function toolProps(box, title) {
     box.append(row('種類', selectBox(WIRE_TYPES, st.wireType, v => { st.wireType = v; render(); })));
     box.append(row('電線本数', numBox(st.wireCount, v => { st.wireCount = Math.max(1, Math.round(v)); render(); }, { min: 1, max: 9, step: 1 })));
     box.append(row('角の丸み', numBox(st.wireR, v => { st.wireR = Math.max(0, v); render(); }, { min: 0, step: 1, title: '用紙上の半径 mm' })));
+    if (st.wireMode === 'ends') {
+      box.append(row('配線省略', el('input', { type: 'checkbox', checked: st.wireOmit, onchange: ev => { st.wireOmit = ev.target.checked; refreshProps(); updateStatus(); render(); } })));
+      if (st.wireOmit) {
+        box.append(row('矢印の形', selectBox(ARROWS, st.wireArrow, v => { st.wireArrow = v; render(); })));
+        box.append(el('div', { class: 'empty' }, '最後に左クリックした場所に矢印を付けて、その先の配線を図面から省きます（データ上は終点までつながったまま。集計の長さも終点まで数えます）'));
+      }
+    }
     if (st.wireMode === 'ends') box.append(el('div', { class: 'empty' }, '始点と終点をクリックしてから、曲げる場所を左クリックで足していきます（右クリックで確定）。曲げる場所は直前の点と終点から 15°刻みの向きにそろうので、線が中途半端に傾きません'));
     box.append(el('div', { class: 'empty' }, '先に描いた配線と交わる所は、後から描いた配線が切れて表示されます'));
   }
@@ -1863,6 +1956,25 @@ function refreshProps() {
       box.append(row('種類', selectBox(WIRE_TYPES, e.wtype, v => set('wtype', v))));
       box.append(row('電線本数', numBox(e.count || 2, v => set('count', Math.max(1, Math.round(v))), { min: 1, max: 9, step: 1 })));
       box.append(row('角の丸み', numBox(e.r ?? 4, v => set('r', Math.max(0, v)), { min: 0, step: 1, title: '用紙上の半径 mm。0で角ばる' })));
+      box.append(row('配線省略', el('input', { type: 'checkbox', checked: isOmitted(e), onchange: ev => {
+        pushUndo();
+        if (ev.target.checked) {
+          if (e.pts.length < 3) {   // 曲げ地点がなければ、真ん中に留め地点を作る
+            const a = e.pts[0], b = e.pts[1];
+            e.pts.splice(1, 0, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+          }
+          e.cut = e.pts.length - 2; e.arrow = e.arrow || st.wireArrow;
+        } else { delete e.cut; delete e.arrow; delete e.omitText; }
+        changed();
+      } })));
+      if (isOmitted(e)) {
+        box.append(row('矢印の形', selectBox(ARROWS, e.arrow || 'north', v => { st.wireArrow = v; set('arrow', v); })));
+        box.append(row('留め地点', el('div', { class: 'inline' },
+          el('button', { type: 'button', disabled: e.cut <= 1, title: '矢印を始点側の曲げ地点へ', onclick: ev => { ev.preventDefault(); set('cut', e.cut - 1); } }, '◀ 始点側'),
+          el('button', { type: 'button', disabled: e.cut >= e.pts.length - 1, title: '矢印を終点側の曲げ地点へ', onclick: ev => { ev.preventDefault(); set('cut', e.cut + 1); } }, '終点側 ▶'))));
+        box.append(row('行き先', textBox(e.omitText || '', v => set('omitText', v.trim() || undefined), { placeholder: '例：分電盤へ（空欄で書かない）' })));
+        box.append(el('div', { class: 'empty' }, '矢印の先は図面に出ませんが、データ上は終点までつながっています。選択中は省いた部分を薄い点線で表示（印刷されません）。四角のつまみで省いた部分の経路も動かせます'));
+      }
       box.append(el('div', { class: 'empty' }, '線の上をダブルクリックで中継点を追加、中継点を選んで Delete で削除'));
       break;
     case 'dim': {
