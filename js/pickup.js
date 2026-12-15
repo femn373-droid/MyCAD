@@ -210,21 +210,47 @@ function masterSec(){const ms=series.some(x=>x.id===mSer)?mSer:'adv';mSer=ms;con
  <section class="sec"><div class="sech"><h2>部屋リスト</h2><p class="note">1行に1部屋。この順で場所の候補に出ます。</p></div><textarea id="roomsTa" rows="12" aria-label="部屋リスト">${esc(rooms.join('\n'))}</textarea></section>`}
 
 /* ---------- printable pages ---------- */
+/* ページ分割: 行数の決め打ちではなく、#stage に実際に並べて高さを測り、フッターの上に収まるところで次ページへ送る。
+ * blocks: [{rows:行HTML, cont:つづきのページ先頭に足す行HTML}] … 1ブロックは同じページに置く（見出し行＋最初の行など）
+ * page(k,noTable): k ページ目の枠（<tbody> を1つ含む。noTable なら表なし）
+ * tail: 最終ページの表の後ろ（フッターの前）に置くHTML。入りきらない時だけ新しいページへ */
+const PG_SAFE=4;
+function paginate(blocks,page,tail){const st=$('#stage');st.innerHTML='';const els=[];let pg,tb,used;
+ const open=noTable=>{st.insertAdjacentHTML('beforeend',page(els.length,noTable));pg=st.lastElementChild;tb=pg.querySelector('tbody');used=0;els.push(pg)};
+ /* フッターは margin-top:auto で常に下端に来るので、フッター直前の要素の下端＋フッターの高さで判定する */
+ const fits=()=>{const ft=pg.querySelector('.ft'),pv=ft.previousElementSibling;const bot=pv?pv.offsetTop+pv.offsetHeight+parseFloat(getComputedStyle(pv).marginBottom):0;
+  return bot+ft.offsetHeight<=pg.clientHeight-parseFloat(getComputedStyle(pg).paddingBottom)-PG_SAFE};
+ const add=(parent,html,before)=>{const tmp=document.createElement(parent.tagName==='TBODY'?'tbody':'div');tmp.innerHTML=html;const nodes=[...tmp.childNodes];nodes.forEach(nd=>before?parent.insertBefore(nd,before):parent.append(nd));return nodes};
+ open(false);
+ blocks.forEach(b=>{const cont=els.length>1&&!used&&b.cont?b.cont:'';let nodes=add(tb,cont+b.rows);
+  if(!fits()&&used){nodes.forEach(nd=>nd.remove());open(false);nodes=add(tb,(b.cont||'')+b.rows)}
+  used++});
+ if(tail){const ft=pg.querySelector('.ft');let nodes=add(pg,tail,ft);
+  if(!fits()&&used){nodes.forEach(nd=>nd.remove());open(true);add(pg,tail,pg.querySelector('.ft'))}}
+ const out=els.map(e=>e.outerHTML);st.innerHTML='';return out}
 function pagesHTML(p){const{lines}=compute(p),Mi=M();const L=lines.filter(l=>l.qty>0);const pr=p.opt.price;
  const head=`<h1>発 注 書</h1><div class="hd"><div><div class="to">${esc(p.supplier||'　')}</div><div class="kv"><span>件名</span><span><b>${esc(p.name||'　')} 様邸</b>　${esc(p.phase)}</span><span>現場</span><span>${esc(p.site)}</span><span>シリーズ</span><span>${esc(serName(p.ser))}</span><span>納期</span><span>${esc(p.due)}</span></div></div><div class="kv"><span>発注日</span><span>${esc(p.date)}</span><span>担当</span><span>${esc(p.staff)}</span><span>品目数</span><span>${L.length} 品目</span><span>合計数量</span><span>${L.reduce((a,l)=>a+l.qty,0)} 点</span></div></div>`;
- const items=[];let last='';L.forEach(l=>{if(l.cn!==last){items.push({g:l.cn});last=l.cn}items.push(l)});
  const th=`<tr><th style="width:34px">No</th><th>品名</th><th style="width:90px">メーカー</th><th style="width:150px">型番</th><th style="width:56px" class="n">数量</th>${pr?'<th style="width:70px" class="n">単価</th><th style="width:84px" class="n">金額</th>':''}</tr>`;
- let n=0,sum=0;const tr=i=>{if(i.g)return`<tr class="g"><td colspan="${pr?7:5}">${esc(i.g)}</td></tr>`;n++;const amt=i.price!==''&&i.price!=null?(+i.price)*i.qty:null;if(amt)sum+=amt;
+ const gtr=(g,c)=>`<tr class="g"><td colspan="${c}">${esc(g)}</td></tr>`;
+ let n=0,sum=0;const tr=i=>{n++;const amt=i.price!==''&&i.price!=null?(+i.price)*i.qty:null;if(amt)sum+=amt;
   return`<tr><td class="n" style="font-size:11px;font-weight:400">${n}</td><td>${esc(i.name)}${i.code?`<span style="color:#666">（${esc(i.code)}）</span>`:''}</td><td>${esc(i.maker)}</td><td>${esc(i.model)}</td><td class="n">${i.qty}</td>${pr?`<td class="n" style="font-weight:400">${amt!=null?(+i.price).toLocaleString():''}</td><td class="n" style="font-weight:400">${amt!=null?amt.toLocaleString():''}</td>`:''}</tr>`};
- const chunks=[];let i=0,first=true,cap=36;while(i<items.length||first){cap=first?36:46;chunks.push(items.slice(i,i+cap));i+=cap;first=false}if(chunks[chunks.length-1].length>cap-5)chunks.push([]);
- const pages=chunks.map((c,k)=>`<div class="pg">${k===0?head:`<h2>発注書（つづき）　${esc(p.name)} 様邸</h2>`}${c.length?`<table>${th}${c.map(tr).join('')}</table>`:''}${k===chunks.length-1?`${pr&&sum?`<div style="text-align:right;font-size:14px;font-weight:700;margin-top:6px">合計金額　${sum.toLocaleString()} 円（税別）</div>`:''}<div class="rm"><span style="color:#555">備考　</span>${esc(p.remark)}</div>`:''}<div class="ft"><span>${esc(p.name)} 様邸　発注書</span><span>@@</span></div></div>`);
- if(p.opt.detail){const det=[];
-  p.sw.filter(r=>r.sws.length).forEach(r=>{const c=swCalc(r,Mi);det.push({t:'s',c:[r.room,r.pos,r.sws.map(id=>Mi[id]?Mi[id].code||Mi[id].name:'?').join('・'),c.handles.map(h=>Mi[h]?Mi[h].name:'').join('・'),c.gang+'連',(r.names||[]).filter(Boolean).join('・')]})});
-  const ol=p.ol.filter(r=>r.its.length).map(r=>{const c=olCalc(r,Mi);return{t:'o',c:[r.room,r.pos,r.its.map(id=>Mi[id]?Mi[id].name:'?').join('・'),c.plate&&Mi[c.plate]?Mi[c.plate].name:'—',String(c.frames||''),r.note]}});
-  const all=[{h:'スイッチ',cols:['場所','位置','スイッチ','ハンドル','連','ネーム']},...det,{h:'コンセント・弱電',cols:['場所','位置','器具','プレート','枠','特記']},...ol];
-  for(let j=0;j<all.length;j+=42){const part=all.slice(j,j+42);pages.push(`<div class="pg"><h2>拾い明細　${esc(p.name)} 様邸　${esc(p.phase)}</h2><table>${part.map(x=>x.h?`<tr class="g"><td colspan="6">${esc(x.h)}</td></tr><tr>${x.cols.map(c=>`<th>${c}</th>`).join('')}</tr>`:`<tr>${x.c.map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</table><div class="ft"><span>${esc(p.name)} 様邸　拾い明細</span><span>@@</span></div></div>`)}}
+ /* グループ見出しは最初の品目と同じブロックにして、ページ最下部に単独で残らないようにする */
+ const cols=pr?7:5;const blocks=[];let last='';
+ L.forEach(l=>{const cont=gtr(l.cn+'（つづき）',cols);if(l.cn!==last){blocks.push({rows:gtr(l.cn,cols)+tr(l),cont:''});last=l.cn}else blocks.push({rows:tr(l),cont})});
+ const tail=`${pr&&sum?`<div style="text-align:right;font-size:14px;font-weight:700;margin-top:6px">合計金額　${sum.toLocaleString()} 円（税別）</div>`:''}<div class="rm"><span style="color:#555">備考　</span>${esc(p.remark)}</div>`;
+ const ft=t=>`<div class="ft"><span>${esc(p.name)} 様邸　${t}</span><span>@@</span></div>`;
+ const pages=paginate(blocks,(k,noTable)=>`<div class="pg">${k===0?head:`<h2>発注書（つづき）　${esc(p.name)} 様邸</h2>`}${noTable?'':`<table><thead>${th}</thead><tbody></tbody></table>`}${ft('発注書')}</div>`,tail);
+ if(p.opt.detail){const db=[];
+  const sec=(h,cs,rows)=>{if(!rows.length)rows=[''];const thr=`<tr>${cs.map(c=>`<th>${c}</th>`).join('')}</tr>`;
+   rows.forEach((r,i)=>db.push(i?{rows:r,cont:gtr(h+'（つづき）',6)+thr}:{rows:gtr(h,6)+thr+r,cont:''}))};
+  const rowH=c=>`<tr>${c.map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`;
+  sec('スイッチ',['場所','位置','スイッチ','ハンドル','連','ネーム'],p.sw.filter(r=>r.sws.length).map(r=>{const c=swCalc(r,Mi);return rowH([r.room,r.pos,r.sws.map(id=>Mi[id]?Mi[id].code||Mi[id].name:'?').join('・'),c.handles.map(h=>Mi[h]?Mi[h].name:'').join('・'),c.gang+'連',(r.names||[]).filter(Boolean).join('・')])}));
+  sec('コンセント・弱電',['場所','位置','器具','プレート','枠','特記'],p.ol.filter(r=>r.its.length).map(r=>{const c=olCalc(r,Mi);return rowH([r.room,r.pos,r.its.map(id=>Mi[id]?Mi[id].name:'?').join('・'),c.plate&&Mi[c.plate]?Mi[c.plate].name:'—',String(c.frames||''),r.note])}));
+  pages.push(...paginate(db,k=>`<div class="pg"><h2>拾い明細${k?'（つづき）':''}　${esc(p.name)} 様邸　${esc(p.phase)}</h2><table><tbody></tbody></table>${ft('拾い明細')}</div>`))}
  return pages.map((h,k)=>h.replace('@@',`${k+1} / ${pages.length}`))}
 function renderPreview(){const pv=$('#pv');if(!pv)return;const pg=pagesHTML(P());pv.innerHTML=`<div id="pvin">${pg.join('')}</div>`;$('#pgc').textContent=`A4 縦 ${pg.length} ページ`;fitPv()}
+/* 行の高さは文字の形で変わるので、Webフォントが届いたら測り直す */
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>renderPreview());
 function fitPv(){const pv=$('#pv'),inn=$('#pvin');if(!pv||!inn)return;const z=Math.min(1,(pv.clientWidth-32)/794);inn.style.zoom=z}
 const pvRO=new ResizeObserver(fitPv);pvRO.observe(document.body);
 
