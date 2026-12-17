@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>スイッチ用ネームカード - MyCAD</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/namecard.css">
+</head>
+<body>
+<header class="band">
+  <div class="top">
+    <div class="ttl">
+      <div data-mycad-nav>MyCAD</div>
+      <h1>スイッチ用ネームカード</h1>
+    </div>
+    <div class="pj">
+      <select id="shSel" aria-label="物件・シート"></select>
+      <button id="bFree" title="拾い表を使わずに、白紙からカードを作る">白紙シートを作る</button>
+      <button id="bUndo" class="ghost" title="元に戻す (Ctrl+Z)">元に戻す</button>
+      <button id="bPrint" title="ブラウザの印刷画面を開く（倍率は 100%・実際のサイズで）">印刷</button>
+      <button id="bPdf" class="pri" title="カードだけの PDF を保存">PDFを保存</button>
+      <span class="st" id="st">読み込み中…</span>
+    </div>
+  </div>
+  <div id="info" class="info"></div>
+</header>
+<div class="wrap">
+  <aside class="side" id="side"></aside>
+  <main>
+    <p class="note" id="pvNote"></p>
+    <div class="pv" id="pv"><div id="pvin"></div></div>
+  </main>
+</div>
+<div id="print" aria-hidden="true"></div>
+<script src="js/nav.js"></script>
+<script src="js/namecard-store.js"></script>
+<script src="js/namecard.js"></script>
+</body>
+</html>

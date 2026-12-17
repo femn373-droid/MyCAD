@@ -1,0 +1,76 @@
+/* スイッチ用ネームカード（namecard.html）
+   拾い表と同じ色・書体。左に寸法と色、右に用紙そのもの（クリックで書き換え） */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121416);--ink:light-dark(#16191d,#e9ebee);--mute:light-dark(#5d6670,#9aa3ad);--line:light-dark(#d9dde1,#2c3238);--soft:light-dark(#f3f4f5,#1b1f23);--steel:light-dark(#33424f,#9fb3c4);--acc:#e8590c;--accs:light-dark(#fff0e6,#3a2112);--warn:light-dark(#b42318,#ff8a7a);--warns:light-dark(#fdecea,#3a1714)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.55 "BIZ UDPGothic","Hiragino Sans","Yu Gothic",sans-serif;overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+input,select{font-size:16px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;min-height:38px}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+button{cursor:pointer;border:1px solid var(--line);background:var(--soft);border-radius:6px;padding:7px 12px;min-height:38px}
+button:hover{border-color:var(--steel)}
+button:disabled{opacity:.6;cursor:wait}
+.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}
+.ghost{background:none;border-color:transparent;color:var(--mute)}
+.band{padding:16px max(3vw,16px)}
+header.band{border-bottom:3px solid var(--ink);display:grid;gap:8px}
+.top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.ttl{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center}
+h1{font-size:28px;line-height:1.05;letter-spacing:-.02em;margin:0}
+h2{font-size:16px;margin:0 0 6px;border-bottom:1px solid var(--ink);padding-bottom:4px}
+.pj{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pj select{min-width:15em;font-weight:700}
+.st{font-size:13px;color:var(--mute);white-space:nowrap}
+.info{font-size:13px;color:var(--mute)}
+.info:empty{display:none}
+.note{font-size:13px;color:var(--mute);margin:0}
+.wrap{display:grid;gap:20px;padding:18px max(3vw,16px) 40px}
+@media(min-width:980px){.wrap{grid-template-columns:300px minmax(0,1fr)}.side{position:sticky;top:12px;align-self:start;max-height:calc(100vh - 24px);overflow:auto}}
+.side{display:grid;gap:20px;align-content:start}
+.side section{display:grid;gap:8px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px}
+.fld{display:grid;gap:1px;font-size:12px;color:var(--mute)}
+.fld span{display:flex;align-items:center;gap:4px}
+.fld input{width:100%;color:var(--ink);text-align:right;font-variant-numeric:tabular-nums}
+.fld input[type=text]{text-align:left}
+.unit{font-size:12px;color:var(--mute);flex:none}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.row button{min-height:32px;padding:3px 10px;font-size:13px}
+.chk{display:flex;gap:6px;align-items:center;font-size:14px}
+.chk input{width:18px;height:18px;min-height:0}
+.warn{background:var(--warns);color:var(--warn);font-size:13px;padding:6px 8px;border-radius:6px}
+.warn:empty{display:none}
+.sw{display:flex;flex-wrap:wrap;gap:6px}
+.sw label{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:99px;padding:3px 10px 3px 4px;cursor:pointer;font-size:13px}
+.sw label:has(input:checked){border-color:var(--acc);background:var(--accs);font-weight:700}
+.sw input{position:absolute;opacity:0;pointer-events:none}
+.sw label:has(input:focus-visible){outline:2px solid var(--acc)}
+.sw i{width:22px;height:22px;border-radius:50%;border:1px solid #0004;display:inline-block}
+.sample{display:inline-flex;align-items:center;justify-content:center;width:96px;height:44px;border:1px solid #999;font-size:17px;border-radius:2px}
+.pv{background:var(--soft);padding:16px;border-radius:8px;overflow:auto}
+#pvNote{margin-bottom:8px}
+/* 用紙（画面・印刷とも mm で組む。画面では zoom で拡大縮小） */
+.ncpg{position:relative;background:#fff;overflow:hidden;font-family:"BIZ UDPGothic","Hiragino Sans","Yu Gothic",sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+#pvin .ncpg{margin:0 auto 18px;box-shadow:0 1px 5px #0003}
+#pvin .pgno{text-align:center;font-size:12px;color:var(--mute);margin:-12px 0 14px}
+.cd{position:absolute;display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden;border:.15mm solid #8c8c8c;line-height:1;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+#pvin .cd{cursor:text}
+#pvin .cd:hover{box-shadow:0 0 0 .5mm #e8590c88}
+#pvin .cd.empty:hover::after{content:"＋";color:#e8590c99;font-size:3mm}
+.cd input{all:unset;box-sizing:border-box;position:absolute;inset:0;width:100%;height:100%;text-align:center;background:#fff;color:#000;font-size:3.2mm;outline:.5mm solid #e8590c}
+.dlg{position:fixed;inset:0;background:#0007;display:grid;place-items:center;z-index:20;padding:16px}
+.dlg>div{background:var(--bg);border-radius:10px;padding:20px;max-width:440px;display:grid;gap:14px}
+.dlg p{margin:0}
+.dlg input{width:100%}
+.dlg .btns{display:flex;gap:8px;justify-content:flex-end}
+.toast{position:fixed;left:50%;bottom:30px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;z-index:30;font-size:14px;max-width:90vw}
+#print{display:none}
+/* 印刷: 用紙だけを実寸で。@page は JIS B5（CSS の "B5" は ISO の 176×250 なので数値で指定） */
+@page{size:182mm 257mm;margin:0}
+@media print{
+  body{background:#fff}
+  header,.wrap,.toast,.dlg{display:none!important}
+  #print{display:block}
+  #print .ncpg{break-after:page;page-break-after:always}
+  #print .ncpg:last-child{break-after:auto;page-break-after:auto}
+}

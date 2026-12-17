@@ -9,6 +9,7 @@ const uid=()=>Math.random().toString(36).slice(2,8)+Date.now().toString(36).slic
 const clone=o=>JSON.parse(JSON.stringify(o));
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const PN='パナソニック';
+const NC=window.MyCADNameCard||null; /* js/namecard-store.js */
 const LS_KEY='mycad.pickup.v1';
 const CATS=[['sw','スイッチ'],['handle','ハンドル'],['swframe','スイッチ取付枠'],['swplate','スイッチプレート'],['outlet','コンセント'],['weak','弱電'],['oframe','コンセント取付枠'],['oplate','コンセントプレート'],['exposed','露出'],['other','その他']];
 const CATN=Object.fromEntries(CATS);
@@ -114,13 +115,13 @@ function useLocal(){try{const d=JSON.parse(localStorage.getItem(LS_KEY)||'null')
 function boot(){projects=[sampleProject()];cur=projects[0].id;useLocal();ready=true;setSt('この端末に保存されます');renderAll()}
 
 /* ---------- 書き出し・読み込み（バックアップ） ---------- */
-function exportData(){const d={app:'MyCAD 拾い表',v:2,exported:new Date().toISOString(),master,series,rooms,projects};
+function exportData(){const d={app:'MyCAD 拾い表',v:2,exported:new Date().toISOString(),master,series,rooms,projects,namecards:NC?NC.load():undefined};
  save(`拾い表バックアップ_${today()}.json`,new Blob([JSON.stringify(d,null,1)],{type:'application/json'}))}
 async function importData(file){let d;
  try{d=JSON.parse(await file.text())}catch(e){toast('ファイルを読めませんでした（JSON ではありません）');return}
  if(!d||!Array.isArray(d.projects)||!d.projects.length){toast('拾い表の書き出しファイルではないようです');return}
- if(!await ask(`「${file.name}」の物件 ${d.projects.length} 件と商品マスタで、この端末の拾い表を置き換えます。今のデータは消えるので、必要なら先に「書き出し」してください。`,'読み込む'))return;
- loadProfile(d);projects=d.projects.map(normalize).sort((a,b)=>(b.updated||0)-(a.updated||0));cur=projects[0].id;undo=[];prevQ={};flush();renderAll();toast(`物件 ${projects.length} 件を読み込みました`)}
+ if(!await ask(`「${file.name}」の物件 ${d.projects.length} 件と商品マスタ${d.namecards?'・ネームカード':''}で、この端末の拾い表${d.namecards?'とネームカード':''}を置き換えます。今のデータは消えるので、必要なら先に「書き出し」してください。`,'読み込む'))return;
+ loadProfile(d);if(NC&&d.namecards){try{NC.save(NC.norm(d.namecards))}catch(e){toast('ネームカードを保存できませんでした')}}projects=d.projects.map(normalize).sort((a,b)=>(b.updated||0)-(a.updated||0));cur=projects[0].id;undo=[];prevQ={};flush();renderAll();toast(`物件 ${projects.length} 件を読み込みました`)}
 
 /* ---------- undo ---------- */
 function snap(){const p=P();if(!p)return;undo.push({id:p.id,s:JSON.stringify(p)});if(undo.length>40)undo.shift()}
@@ -158,7 +159,7 @@ function swSec(){const p=P(),Mi=M();const sws=byCat('sw'),hs=byCat('handle');
     <div class="chips">${c.n?`<span class="note">ハンドル</span>${hsel}${c.manualH?'<button class="ghost add" data-act="hauto">自動に戻す</button>':''}`:''}${serSel(r.ser)}</div>
     <div class="calc">${c.n?`<span>スイッチ <em>${c.n}</em></span><span>取付枠 <em>${c.frames}</em></span><span>プレート <em>${c.gang}連</em></span>`:'<span>スイッチを選んでください</span>'}${c.w?`<span class="w">${esc(c.w)}</span>`:''}</div></div>
    <div class="acts"><button data-act="dup" title="この行を複製">複製</button><button data-act="del" class="ghost" title="この行を削除">削除</button></div></div>`}).join('');
- return`<section class="sec"><div class="sech"><h2>スイッチ</h2><p class="note">1カ所に並ぶスイッチを全部追加し、必要ならスイッチごとにネームを入力。3個までは1連、4〜6個は2連。ハンドルはホタル・ネームから自動で選びます。</p></div><div class="rows">${rows||'<div class="empty">まだありません</div>'}</div><div><button data-act="addrow" data-kind="sw">＋ スイッチの場所を追加</button></div></section>`}
+ return`<section class="sec"><div class="sech"><h2>スイッチ</h2><button data-act="nc" title="いまのスイッチ名を、スイッチ1個につきカード1枚でネームカードに写す（このあと拾い表を直しても自動では変わりません）">ネームカードに反映</button><p class="note" style="flex-basis:100%">1カ所に並ぶスイッチを全部追加し、必要ならスイッチごとにネームを入力。3個までは1連、4〜6個は2連。ハンドルはホタル・ネームから自動で選びます。</p></div><div class="rows">${rows||'<div class="empty">まだありません</div>'}</div><div><button data-act="addrow" data-kind="sw">＋ スイッチの場所を追加</button></div></section>`}
 function olSec(){const p=P(),Mi=M();const its=[...byCat('outlet'),...byCat('weak')],pls=byCat('oplate');
  const rows=p.ol.map(r=>{const c=olCalc(r,Mi);
   const chips=r.its.map((id,k)=>`<span class="chip"><b>${esc(itemLabel(Mi[id]))}</b>${Mi[id]&&Mi[id].cat==='weak'?'<small>弱電</small>':''}<button data-act="rmit" data-k="${k}" aria-label="外す">×</button></span>`).join('');
@@ -279,6 +280,15 @@ async function exportXLSX(btn){const p=P(),Mi=M();btn.disabled=true;
   save(fname(p,'xlsx'),new Blob([X.write(wb,{type:'array',bookType:'xlsx'})],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}))}
  catch(e){toast('Excelを作れませんでした')}btn.disabled=false}
 
+/* ---------- ネームカードに反映（押した時点の内容を写す。常時連動はしない） ---------- */
+async function reflectNC(){const p=P();if(!NC){toast('ネームカードの部品を読み込めませんでした');return}
+ const n=NC.cardsFromProject(p).length;if(!n){toast('スイッチがまだありません');return}
+ let d;try{d=NC.load()}catch(e){d=NC.norm(null)}const old=d.sheets[p.id];
+ if(old&&old.edited&&old.cards.some(v=>v.trim())&&!await ask(`この物件のネームカードには、カード画面での手直しがあります。拾い表の内容（${n} 枚）でカードを置き換えますか？`,'置き換える'))return;
+ if(p.sample)touch();flush();
+ try{NC.save(NC.reflect(d,p))}catch(e){toast('ネームカードを保存できませんでした');return}
+ if(await ask(`ネームカードに ${n} 枚反映しました（スイッチ1個につき1枚。名前が空のスイッチは空白のカード）。`,'ネームカードを開く'))location.href='namecard.html?pj='+encodeURIComponent(p.id)}
+
 /* ---------- events ---------- */
 const rowOf=el=>{const r=el.closest('[data-row]');if(!r)return null;const p=P();return{kind:r.dataset.kind,row:p[r.dataset.kind].find(x=>x.id===r.dataset.row)}};
 function changed(full){touch();if(full)renderMain();else{renderSlip();renderBar()}}
@@ -324,6 +334,7 @@ $('#main').addEventListener('click',async e=>{const b=e.target.closest('[data-ac
  else if(a==='addser'){const id='s'+uid();series.push({id,name:'新しいシリーズ'});mSer=id;queue();renderMain();renderHead();const i=document.querySelector('[data-sername]');if(i){i.focus();i.select()}}
  else if(a==='delser'){if(await ask(`シリーズ「${serName(mSer)}」を削除します。このシリーズを選んでいる物件は型番が出なくなります。`,'削除する')){const id=mSer;series=series.filter(x=>x.id!==id);master.forEach(x=>{if(x.s)delete x.s[id]});mSer='adv';queue();renderMain();renderHead()}}
  else if(a==='linkall'){let n=0;master.forEach(x=>{x.s=x.s||{};const c=x.s[mSer];if(!c||(!c.link&&!c.model)){x.s[mSer]={link:'adv'};n++}});queue();renderMain();toast(`${n} 品目を「アドバンスと同じ」にしました`)}
+ else if(a==='nc')reflectNC();
  else if(a==='pdf')exportPDF(b);
  else if(a==='xlsx')exportXLSX(b)});
 document.querySelector('#meta').addEventListener('input',e=>{const t=e.target;if(t.dataset.ms){snap();P().ser=t.value;touch();renderMain();return}if(t.dataset.m){P()[t.dataset.m]=t.value;touch();if(t.dataset.m==='name'||t.dataset.m==='phase'){const o=$('#pjSel').selectedOptions[0];if(o)o.textContent=(P().name||'名称未設定')+'様邸'+(P().phase?'　'+P().phase:'')}if(tab()==='order')renderPreview()}});

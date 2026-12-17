@@ -7,6 +7,7 @@
   const PAGES = [
     { id: 'drawing', label: '図面',   href: 'index.html',  match: ['', 'index.html'] },
     { id: 'pickup',  label: '拾い表', href: 'pickup.html', match: ['pickup.html'] },
+    { id: 'namecard', label: 'ネームカード', href: 'namecard.html', match: ['namecard.html'] },
     { id: 'estimate', label: '見積',  href: null },
   ];
 
