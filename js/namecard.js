@@ -222,8 +222,8 @@ $('#side').addEventListener('click', async e => {
     L.mt = Math.round((NC.PAPER.h - ((L.rows - 1) * L.py + L.h)) / 2 * 10) / 10;
     persist(null); renderSide(); renderSheet();
   } else if (a === 'resetl') {
-    if (!await ask('寸法と文字の設定を初期値（カード 24×11mm、5列×15段、ピッチ 30×17mm）に戻します。', '戻す')) return;
-    D.layout = { ...NC.LAYOUT_DEF }; persist(null); renderSide(); renderSheet();
+    if (!await ask('寸法と文字の設定を初期値（カード 26×11mm、5列×15段、ピッチ 30×17mm）に戻します。', '戻す')) return;
+    D.layout = { ...NC.LAYOUT_DEF, lv: D.layout.lv }; persist(null); renderSide(); renderSheet();
   } else if (a === 'addpage') { snap(); view.pages = pageCount(view) + 1; persist(view); renderSheet(); }
   else if (a === 'clear') {
     if (!await ask('このシートのカードの文字を全部消します（元に戻す で戻せます）。', '空にする')) return;
