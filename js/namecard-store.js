@@ -10,8 +10,11 @@
   const KEY = 'mycad.namecard.v1';
   const PAPER = { w: 182, h: 257, name: 'B5縦' };   // JIS B5
   /* 初期値はパナソニックのネームカード印刷ツール（フリー各1枚）を画面の定規で測った概算。
-   * 余白は 5列×15段 が用紙の中央に来る値（左 (182-144)/2=19、上 (257-249)/2=4） */
-  const LAYOUT_DEF = { w: 24, h: 11, cols: 5, rows: 15, px: 30, py: 17, ml: 19, mt: 4, font: 4, bold: false };
+   * 余白は 5列×15段 が用紙の中央に来る値（左 (182-146)/2=18、上 (257-249)/2=4）
+   * 12/17 試し刷りで幅を 24→26mm に（ピッチ 30mm のまま、カードの間を 6→4mm に詰める） */
+  const LAYOUT_DEF = { w: 26, h: 11, cols: 5, rows: 15, px: 30, py: 17, ml: 18, mt: 4, font: 4, bold: false };
+  const LAYOUT_V = 2;   // 初期値を変えたら上げる。前の初期値のまま保存されていた寸法は新しい初期値に置き換える
+  const OLD_DEFS = { 1: { w: 24, ml: 19 } };
   const FG = [['black', '黒', '#000000'], ['white', '白', '#ffffff'], ['gray', 'グレー', '#7f7f7f'], ['beige', 'ベージュ', '#c9b48a']];
   const BG = [['white', '白', '#ffffff'], ['gray', 'グレー', '#a6a6a6'], ['beige', 'ベージュ', '#e8dcc3'], ['rikyu', '利休', '#8c8763'], ['dark', '濃グレー', '#4d4d4d']];
 
@@ -28,6 +31,12 @@
       const v = d.layout[k];
       if (k === 'bold') layout.bold = !!v; else if (Number.isFinite(+v) && +v >= 0 && v !== '' && v !== null) layout[k] = +v;
     }
+    const lv = (d.layout && +d.layout.lv) || 1;
+    for (let v = lv; v < LAYOUT_V; v++) {
+      const o = OLD_DEFS[v];
+      if (o && Object.keys(o).every(k => layout[k] === o[k])) for (const k of Object.keys(o)) layout[k] = LAYOUT_DEF[k];
+    }
+    layout.lv = LAYOUT_V;
     return { v: 1, layout, sheets, last: d.last || '' };
   }
   function load() { try { return norm(JSON.parse(localStorage.getItem(KEY) || 'null')); } catch (e) { return norm(null); } }

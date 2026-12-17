@@ -53,7 +53,7 @@ h2{font-size:16px;margin:0 0 6px;border-bottom:1px solid var(--ink);padding-bott
 .ncpg{position:relative;background:#fff;overflow:hidden;font-family:"BIZ UDPGothic","Hiragino Sans","Yu Gothic",sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 #pvin .ncpg{margin:0 auto 18px;box-shadow:0 1px 5px #0003}
 #pvin .pgno{text-align:center;font-size:12px;color:var(--mute);margin:-12px 0 14px}
-.cd{position:absolute;display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden;border:.15mm solid #8c8c8c;line-height:1;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.cd{position:absolute;display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden;border:.15mm solid #8c8c8c;line-height:1;padding-top:.15em;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 #pvin .cd{cursor:text}
 #pvin .cd:hover{box-shadow:0 0 0 .5mm #e8590c88}
 #pvin .cd.empty:hover::after{content:"＋";color:#e8590c99;font-size:3mm}
