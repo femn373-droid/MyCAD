@@ -57,6 +57,12 @@ h2{font-size:16px;margin:0 0 6px;border-bottom:1px solid var(--ink);padding-bott
 #pvin .cd{cursor:text}
 #pvin .cd:hover{box-shadow:0 0 0 .5mm #e8590c88}
 #pvin .cd.empty:hover::after{content:"＋";color:#e8590c99;font-size:3mm}
+/* 取付場所（カードのすぐ上の隙間。白い紙に黒で書く） */
+.pl{position:absolute;display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden;line-height:1;padding-top:.15em}
+#pvin .pl{cursor:text}
+#pvin .pl:hover{box-shadow:inset 0 0 0 .3mm #e8590c88}
+#pvin .pl.empty:hover::after{content:"＋ 取付場所";color:#e8590c99;font-size:2.4mm}
+.pl input{all:unset;box-sizing:border-box;position:absolute;inset:0;width:100%;height:100%;text-align:center;background:#fff;color:#000;font-size:2.8mm;outline:.5mm solid #e8590c}
 .cd input{all:unset;box-sizing:border-box;position:absolute;inset:0;width:100%;height:100%;text-align:center;background:#fff;color:#000;font-size:3.2mm;outline:.5mm solid #e8590c}
 .dlg{position:fixed;inset:0;background:#0007;display:grid;place-items:center;z-index:20;padding:16px}
 .dlg>div{background:var(--bg);border-radius:10px;padding:20px;max-width:440px;display:grid;gap:14px}
