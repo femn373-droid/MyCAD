@@ -159,7 +159,7 @@ function swSec(){const p=P(),Mi=M();const sws=byCat('sw'),hs=byCat('handle');
     <div class="chips">${c.n?`<span class="note">ハンドル</span>${hsel}${c.manualH?'<button class="ghost add" data-act="hauto">自動に戻す</button>':''}`:''}${serSel(r.ser)}</div>
     <div class="calc">${c.n?`<span>スイッチ <em>${c.n}</em></span><span>取付枠 <em>${c.frames}</em></span><span>プレート <em>${c.gang}連</em></span>`:'<span>スイッチを選んでください</span>'}${c.w?`<span class="w">${esc(c.w)}</span>`:''}</div></div>
    <div class="acts"><button data-act="dup" title="この行を複製">複製</button><button data-act="del" class="ghost" title="この行を削除">削除</button></div></div>`}).join('');
- return`<section class="sec"><div class="sech"><h2>スイッチ</h2><button data-act="nc" title="いまのスイッチ名を、スイッチ1個につきカード1枚でネームカードに写す（このあと拾い表を直しても自動では変わりません）">ネームカードに反映</button><p class="note" style="flex-basis:100%">1カ所に並ぶスイッチを全部追加し、必要ならスイッチごとにネームを入力。3個までは1連、4〜6個は2連。ハンドルはホタル・ネームから自動で選びます。</p></div><div class="rows">${rows||'<div class="empty">まだありません</div>'}</div><div><button data-act="addrow" data-kind="sw">＋ スイッチの場所を追加</button></div></section>`}
+ return`<section class="sec"><div class="sech"><h2>スイッチ</h2><button data-act="nc" title="いまのスイッチ名と取付場所（場所・位置）を、スイッチ1個につきカード1枚でネームカードに写す（このあと拾い表を直しても自動では変わりません）">ネームカードに反映</button><p class="note" style="flex-basis:100%">1カ所に並ぶスイッチを全部追加し、必要ならスイッチごとにネームを入力。3個までは1連、4〜6個は2連。ハンドルはホタル・ネームから自動で選びます。</p></div><div class="rows">${rows||'<div class="empty">まだありません</div>'}</div><div><button data-act="addrow" data-kind="sw">＋ スイッチの場所を追加</button></div></section>`}
 function olSec(){const p=P(),Mi=M();const its=[...byCat('outlet'),...byCat('weak')],pls=byCat('oplate');
  const rows=p.ol.map(r=>{const c=olCalc(r,Mi);
   const chips=r.its.map((id,k)=>`<span class="chip"><b>${esc(itemLabel(Mi[id]))}</b>${Mi[id]&&Mi[id].cat==='weak'?'<small>弱電</small>':''}<button data-act="rmit" data-k="${k}" aria-label="外す">×</button></span>`).join('');
@@ -287,7 +287,7 @@ async function reflectNC(){const p=P();if(!NC){toast('ネームカードの部�
  if(old&&old.edited&&old.cards.some(v=>v.trim())&&!await ask(`この物件のネームカードには、カード画面での手直しがあります。拾い表の内容（${n} 枚）でカードを置き換えますか？`,'置き換える'))return;
  if(p.sample)touch();flush();
  try{NC.save(NC.reflect(d,p))}catch(e){toast('ネームカードを保存できませんでした');return}
- if(await ask(`ネームカードに ${n} 枚反映しました（スイッチ1個につき1枚。名前が空のスイッチは空白のカード）。`,'ネームカードを開く'))location.href='namecard.html?pj='+encodeURIComponent(p.id)}
+ if(await ask(`ネームカードに ${n} 枚反映しました（スイッチ1個につき1枚。名前が空のスイッチは空白のカード。取付場所には「場所」と「位置」を写します）。`,'ネームカードを開く'))location.href='namecard.html?pj='+encodeURIComponent(p.id)}
 
 /* ---------- events ---------- */
 const rowOf=el=>{const r=el.closest('[data-row]');if(!r)return null;const p=P();return{kind:r.dataset.kind,row:p[r.dataset.kind].find(x=>x.id===r.dataset.row)}};
