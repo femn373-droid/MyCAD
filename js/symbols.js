@@ -100,6 +100,16 @@ window.drawSymbolShape = function (c, e, g) {
     fn();
     c.restore();
   };
+  // 画面に対していつも正立（壁の向き・反転・画面の回転に関係なく、文字の上が画面の上）
+  const screenUp = fn => {
+    c.save();
+    const m = c.getTransform();
+    if (m.a * m.d - m.b * m.c < 0) c.scale(-1, 1);
+    const n = c.getTransform();
+    c.rotate(-Math.atan2(n.b, n.a));
+    fn();
+    c.restore();
+  };
   // 壁側（-y）を、直径の 1/4 の深さまで塗る
   const backFill = r => {
     c.beginPath(); c.arc(0, 0, r, Math.PI * 7 / 6, Math.PI * 11 / 6); c.closePath();
@@ -188,7 +198,7 @@ window.drawSymbolShape = function (c, e, g) {
     case 'remote':
       c.beginPath(); c.rect(-2, -2, 4, 4); fillBgStroke(0.25);
       c.fillStyle = fg; c.textAlign = 'center'; c.textBaseline = 'middle';
-      upright(() => window.fillTextSafe(c, 'R', 0, 0.15, 2.6, 'bold'));
+      screenUp(() => window.fillTextSafe(c, 'R', 0, 0.15, 2.6, 'bold'));
       break;
     case 'fanCeil':
       c.beginPath(); c.rect(-2.6, -2.6, 5.2, 5.2); fillBgStroke(0.25);

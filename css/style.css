@@ -118,3 +118,9 @@ table.tally td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .sizebox select { flex: 1; min-width: 0; }
 .prop .sizebox input[type=number] { width: 56px; flex: none; }
 .sizebox .unit { color: var(--muted); font-size: 11px; }
+/* 文字の基準点（3×3） */
+.anchorgrid { display: grid; grid-template-columns: repeat(3, 18px); grid-auto-rows: 18px; gap: 3px; justify-self: start; }
+.anchorgrid button { width: 18px; height: 18px; padding: 0; border: 1px solid var(--line, #bbb); border-radius: 3px; background: #fff; position: relative; cursor: pointer; }
+.anchorgrid button::after { content: ''; position: absolute; left: 6px; top: 6px; width: 4px; height: 4px; border-radius: 50%; background: #999; }
+.anchorgrid button.on { border-color: #0b57d0; background: #e8f0fe; }
+.anchorgrid button.on::after { background: #0b57d0; left: 5px; top: 5px; width: 6px; height: 6px; }

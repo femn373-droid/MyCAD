@@ -12,6 +12,17 @@ const fillTextSafe = window.fillTextSafe;
 const PAPER = { A4: [297, 210], A3: [420, 297], A2: [594, 420] };
 const WIRE_TYPES = { ceiling: '天井隠ぺい', floor: '床隠ぺい', exposed: '露出', under: '地中埋設' };
 const WIRE_DASH = { ceiling: [], floor: [2, 1], exposed: [0.3, 0.8], under: [3, 0.8, 0.4, 0.8] };
+// 電線の種類と太さの候補（どちらも自由入力もできる）。SV・CVT の太さは sq（太さは文字で持つ：'2.0' を 2 にしない）
+const CABLES = { VVF: ['1.6', '2.0', '2.6'], IV: ['1.6', '2.0'], SV: ['8', '14', '22'], CVT: ['8', '14', '22'] };
+const SQ_CABLES = ['SV', 'CVT', 'CV', 'CE', 'EM-CE'];
+const sizeLabel = (cable, z) => (z && /^\d+(\.\d+)?$/.test(z) && SQ_CABLES.includes(cable) ? z + 'sq' : z || '');
+const cableName = e => (e.cable ? e.cable + sizeLabel(e.cable, e.csize) : '');
+const markText = e => (e.cable ? `${cableName(e)}-${e.count || 2}C` : '');   // 図面への表記（例：VVF2.0-3C）
+const MARK_DIRS = { along: '配線に沿う', horiz: '横書き' };
+const MARK_SIZE = 2;   // 表記の文字の大きさ（用紙 mm）
+// 文字の基準点：縦(t/m/b)＋横(l/c/r)。b は文字の並ぶ線（今までの「左下」と同じ）
+const TEXT_ANCHORS = [['tl', '左上'], ['tc', '上'], ['tr', '右上'], ['ml', '左'], ['mc', '中央'], ['mr', '右'], ['bl', '左下'], ['bc', '下'], ['br', '右下']];
+const ANCH_H = { l: 0, c: 0.5, r: 1 }, ANCH_V = { t: -0.88, m: -0.44, b: 0 };
 // 'wall' は v0.1 の「壁（太線）」との互換のため、太線として残す
 // 配線省略の矢印の形
 // 矢印の形（配線省略・線の矢印で共通）
@@ -174,6 +185,8 @@ const st = {
   lineArrowAt: 'none', lineArrow: 'hook',   // 線の矢印：付ける端と形   // 配線省略：最後に左クリックした点で矢印を付けて止める   // 配線の描き方：ends=始点・終点を先に決めて曲げる場所を追加 / seq=順にたどる
   wallMark: false, entry: false,
   textSize: 3,   // 文字の大きさ（用紙上の mm＝印刷したときの文字の高さ）
+  textAnchor: 'bl',   // 文字の基準点（置くときにクリックした点が文字のどこに来るか）
+  wireCable: 'VVF', wireSize: '1.6', wireMark: false, wireMarkDir: 'along',   // 電線の種類・太さ、図面への表記
 };
 const undoStack = [], redoStack = [];
 let fileHandle = null;
@@ -230,6 +243,98 @@ function segsOf(e) {
 // 配線省略：e.cut は留め地点の番号。見た目は pts[0..cut] まで（その先はデータ上だけつながっている）
 const isOmitted = e => e.type === 'wire' && e.cut != null && e.cut >= 1 && e.cut < e.pts.length;
 const visPts = e => (isOmitted(e) ? e.pts.slice(0, e.cut + 1) : e.pts);
+const polyLen = P => { let L = 0; for (let i = 0; i < P.length - 1; i++) L += dist(P[i], P[i + 1]); return L; };
+// 点列の上で、始点から長さ s の所（線分の番号 i、線分上の位置 t、線分の長さ l、向き u）
+function polyAt(P, s) {
+  let acc = 0;
+  for (let i = 0; i < P.length - 1; i++) {
+    const l = dist(P[i], P[i + 1]);
+    if (s <= acc + l || i === P.length - 2) {
+      const u = l > 1e-9 ? { x: (P[i + 1].x - P[i].x) / l, y: (P[i + 1].y - P[i].y) / l } : { x: 1, y: 0 };
+      return { i, t: Math.max(0, Math.min(l, s - acc)), l, u, acc };
+    }
+    acc += l;
+  }
+  return null;
+}
+// 点 p にいちばん近い点列上の位置（始点からの長さ）
+function polyProject(P, p) {
+  let acc = 0, bd = Infinity, bs = 0;
+  for (let i = 0; i < P.length - 1; i++) {
+    const r = distToSeg(p, P[i], P[i + 1]);
+    if (r.d < bd) { bd = r.d; bs = acc + dist(P[i], r.q); }
+    acc += dist(P[i], P[i + 1]);
+  }
+  return bs;
+}
+/* 条数の斜線の位置。e.tick（見える配線の始点からの長さ・実寸）があればそこ、なければいちばん長い線分の中央。
+ * 斜線が角からはみ出さないよう、線分の中に収める。2本以下（斜線なし）でも表記の位置に使う */
+function tickGeom(e, S) {
+  const P = visPts(e);
+  if (P.length < 2) return null;
+  const n = e.count || 2, sp = 0.8 * S, h = 1.3 * S;
+  const half = n >= 3 ? (n - 1) / 2 * sp + h * 0.5 : 0;
+  let A;
+  if (e.tick != null) A = polyAt(P, e.tick);
+  else {
+    let acc = 0, bl = -1;
+    for (let i = 0; i < P.length - 1; i++) {
+      const l = dist(P[i], P[i + 1]);
+      if (l > bl) { bl = l; A = { i, l, acc }; }
+      acc += l;
+    }
+    const a = P[A.i], b = P[A.i + 1];
+    A.u = A.l > 1e-9 ? { x: (b.x - a.x) / A.l, y: (b.y - a.y) / A.l } : { x: 1, y: 0 };
+    A.t = A.l / 2;
+  }
+  if (!A || A.l < 1e-6) return null;
+  const t = A.l >= 2 * half ? Math.max(half, Math.min(A.l - half, A.t)) : A.l / 2;
+  const a = P[A.i], u = A.u, m = { x: a.x + u.x * t, y: a.y + u.y * t };
+  const th = rad(60), d = { x: u.x * Math.cos(th) - u.y * Math.sin(th), y: u.x * Math.sin(th) + u.y * Math.cos(th) };
+  const strokes = [];
+  if (n >= 3) for (let k = 0; k < n; k++) {
+    const o = (k - (n - 1) / 2) * sp, cx = m.x + u.x * o, cy = m.y + u.y * o;
+    strokes.push([{ x: cx - d.x * h, y: cy - d.y * h }, { x: cx + d.x * h, y: cy + d.y * h }]);
+  }
+  return { m, u, d, n, h, strokes, s: A.acc + t, ext: n >= 3 ? h * Math.sin(th) : 0.3 * S };
+}
+// 図面への表記（例：VVF2.0-3C）の位置。斜線のそば、配線の「上」側。e.mo は手で動かしたずれ（用紙 mm・画面の向き）
+function markSpot(e) {
+  const text = e.mark ? markText(e) : '';
+  if (!text) return null;
+  const S = doc.scale, G = tickGeom(e, S);
+  if (!G) return null;
+  const size = MARK_SIZE * S, w = textWidth(text, size);
+  let a = Math.atan2(G.u.y, G.u.x);   // 逆さにしない：-90°以上 90°未満（縦の配線は下から上へ読む向き）
+  if (a >= Math.PI / 2 - 1e-6) a -= Math.PI; else if (a < -Math.PI / 2 - 1e-6) a += Math.PI;
+  const up = { x: Math.sin(a), y: -Math.cos(a) };   // 沿わせた文字の上の向き
+  const horiz = e.markDir === 'horiz';
+  const need = horiz ? Math.abs(up.x) * w / 2 + Math.abs(up.y) * size / 2 : size / 2;
+  const off = G.ext + 0.6 * S + need, o = e.mo || { x: 0, y: 0 };
+  const bx = G.m.x + up.x * off, by = G.m.y + up.y * off;
+  return { text, size, w, ang: horiz ? 0 : a, bx, by, x: bx + o.x * S, y: by + o.y * S };
+}
+function drawMark(c, e) {
+  const M = markSpot(e);
+  if (!M) return;
+  c.save();
+  c.translate(M.x, M.y); c.rotate(M.ang);
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  fillTextSafe(c, M.text, 0, 0, M.size);
+  c.restore();
+}
+// 文字の基準点の、文字の並ぶ線の左端からのずれ（文字の向きの実寸）
+function textOff(e) {
+  const a = e.anchor || 'bl', s = (e.size || 3) * doc.scale;
+  return { ax: textWidth(e.text, s) * ANCH_H[a[1]], ay: s * ANCH_V[a[0]] };
+}
+// 文字の 9 点のうち k の点（実寸の座標）
+function textPt(e, k) {
+  const a = e.anchor || 'bl', s = (e.size || 3) * doc.scale, w = textWidth(e.text, s);
+  const lx = w * (ANCH_H[k[1]] - ANCH_H[a[1]]), ly = s * (ANCH_V[k[0]] - ANCH_V[a[0]]);
+  const r = rad(e.rot || 0), cs = Math.cos(r), sn = Math.sin(r);
+  return { x: e.x + lx * cs - ly * sn, y: e.y + lx * sn + ly * cs };
+}
 function keyPts(e) {
   switch (e.type) {
     case 'line': case 'wall': case 'dim': return [{ x: e.x1, y: e.y1 }, { x: e.x2, y: e.y2 }];
@@ -648,11 +753,13 @@ function drawEntity(c, e, g, col) {
     case 'wire': drawWire(c, e, g); break;
     case 'sym': drawSym(c, e, g, col); break;
     case 'dim': drawDim(c, e, g); break;
-    case 'text':
+    case 'text': {
+      const { ax, ay } = textOff(e);
       c.translate(e.x, e.y); c.rotate(rad(e.rot || 0));
       c.textAlign = 'left'; c.textBaseline = 'alphabetic';
-      fillTextSafe(c, e.text, 0, 0, (e.size || 3) * g.S);
+      fillTextSafe(c, e.text, -ax, -ay, (e.size || 3) * g.S);
       break;
+    }
   }
   c.restore();
 }
@@ -706,6 +813,7 @@ function drawWire(c, e, g) {
     drawWireBody(c, e, g);
     c.restore();
   } else drawWireBody(c, e, g);
+  drawMark(c, e);   // 表記は交差の切れ目で欠けないよう、切り抜きの外で
 }
 function drawWireBody(c, e, g) {
   const S = g.S;
@@ -724,27 +832,11 @@ function drawWireBody(c, e, g) {
   c.stroke();
   c.setLineDash([]);
   if (A) drawArrow(c, A, g, e.omitText);
-  const n = e.count || 2;
-  if (n >= 3) {  // 電線本数：3本以上は斜線で表す
-    let bi = 0, bl = -1;
-    for (let i = 0; i < P.length - 1; i++) {
-      const l = dist(P[i], P[i + 1]);
-      if (l > bl) { bl = l; bi = i; }
-    }
-    const a = P[bi], b = P[bi + 1];
-    if (bl < 1e-6) return;
-    const u = { x: (b.x - a.x) / bl, y: (b.y - a.y) / bl };
-    const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-    const th = rad(60);
-    const d = { x: u.x * Math.cos(th) - u.y * Math.sin(th), y: u.x * Math.sin(th) + u.y * Math.cos(th) };
-    const sp = 0.8 * S, h = 1.3 * S;
+  const G = tickGeom(e, S);
+  if (G && G.strokes.length) {  // 電線本数：3本以上は斜線で表す
     c.lineWidth = g.L(0.25);
     c.beginPath();
-    for (let i = 0; i < n; i++) {
-      const t = (i - (n - 1) / 2) * sp;
-      const cx = m.x + u.x * t, cy = m.y + u.y * t;
-      c.moveTo(cx - d.x * h, cy - d.y * h); c.lineTo(cx + d.x * h, cy + d.y * h);
-    }
+    for (const [a, b] of G.strokes) { c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); }
     c.stroke();
   }
 }
@@ -810,13 +902,13 @@ function setLayout(e) {
     const n = items.length, per = n <= 3 ? n : Math.ceil(n / 2), cols = Math.ceil(n / per);
     const hs = Math.max(...items.map(it => devHalf(it.kind)));
     const R = Math.max(...items.map(it => devR(it.kind)));
-    const pitch = 2 * R + (allSw ? 0.5 : 0.1);
+    const pitch = 2 * R + (allSw ? 0.25 : 0.1);   // スイッチ同士のすき間 0.25mm（12/18 0.5→0.25）
     items.forEach((it, i) => {
       const cI = Math.floor(i / per), r = i % per;
       cells.push({ it, x: (cI - (cols - 1) / 2) * pitch, y: hs + r * pitch, side: cI === 0 && cols > 1 ? -1 : 1, wallRow: r === 0 });
     });
   } else {
-    const gap = k => (k === 'switch' ? 0.5 : 0.05);
+    const gap = k => (k === 'switch' ? 0.25 : 0.05);
     const ws = items.map(it => 2 * devR(it.kind) + gap(it.kind));
     let x = -ws.reduce((a, b) => a + b, 0) / 2;
     items.forEach((it, i) => { cells.push({ it, x: x + ws[i] / 2, y: devHalf(it.kind), side: 0, wallRow: true }); x += ws[i]; });
@@ -898,6 +990,29 @@ function drawLabels(c, e, col) {   // 傍記は常に正立させる
   c.save(); c.fillStyle = col; c.textAlign = 'center'; c.textBaseline = 'middle';
   for (const L of labelSpots(e)) fillTextSafe(c, L.text, L.x, L.y, L.size);
   c.restore();
+}
+// 点 p にある電線の表記（斜めの文字も、文字の向きの枠で判定）
+function markHit(p, tol) {
+  for (let i = doc.entities.length - 1; i >= 0; i--) {
+    const e = doc.entities[i];
+    if (e.type !== 'wire' || !e.mark || !isEditable(e)) continue;
+    const M = markSpot(e);
+    if (!M) continue;
+    const dx = p.x - M.x, dy = p.y - M.y, cs = Math.cos(M.ang), sn = Math.sin(M.ang);
+    const lx = dx * cs + dy * sn, ly = -dx * sn + dy * cs;
+    if (Math.abs(lx) <= M.w / 2 + tol && Math.abs(ly) <= M.size * 0.6 + tol) return { e, M };
+  }
+  return null;
+}
+// 点 p にある条数の斜線
+function tickHit(p, tol) {
+  for (let i = doc.entities.length - 1; i >= 0; i--) {
+    const e = doc.entities[i];
+    if (e.type !== 'wire' || (e.count || 2) < 3 || !isEditable(e)) continue;
+    const G = tickGeom(e, doc.scale);
+    if (G && G.strokes.some(([a, b]) => distToSeg(p, a, b).d <= tol)) return { e, G };
+  }
+  return null;
 }
 // 点 p にある傍記（文字の枠の中）
 function labelHit(p, tol) {
@@ -1049,7 +1164,7 @@ function drawPreview(c, g) {
         const B = st.wireEnd;
         if (B && omitDrawing()) {   // 配線省略：最後に左クリックした点で矢印。カーソルの所は次の曲げ候補として薄く出す
           const cut = st.pts.length - 1;
-          if (cut >= 1) drawWire(c, { type: 'wire', wtype: st.wireType, count: st.wireCount, r: st.wireR, pts: [...st.pts, B], cut, arrow: st.wireArrow }, g);
+          if (cut >= 1) drawWire(c, { ...wireDefaults(), pts: [...st.pts, B], cut, arrow: st.wireArrow }, g);
           c.save(); c.strokeStyle = HILITE; c.globalAlpha = 0.6; c.lineWidth = 1.2 / g.px; c.setLineDash([6 / g.px, 4 / g.px]);
           const q = st.pts[st.pts.length - 1];
           c.beginPath(); c.moveTo(q.x, q.y);
@@ -1058,7 +1173,7 @@ function drawPreview(c, g) {
           c.restore();
         } else {
           const pts = B ? (dist(p, B) > 1e-6 ? [...st.pts, p, B] : [...st.pts, B]) : [...st.pts, p];
-          drawWire(c, { type: 'wire', wtype: st.wireType, count: st.wireCount, r: st.wireR, pts }, g);
+          drawWire(c, { ...wireDefaults(), pts }, g);
         }
         c.save(); c.strokeStyle = HILITE; c.lineWidth = 1.5 / g.px;
         if (B && st.snap && (st.snap.type === 'angle' || st.snap.type === 'angle2')) {   // 15°刻みのガイド線
@@ -1075,8 +1190,9 @@ function drawPreview(c, g) {
       break;
     case 'text':   // 置く大きさの目安
       if (st.mouseIn) {
+        const { ax, ay } = textOff({ text: '文字', size: st.textSize, anchor: st.textAnchor });
         c.translate(p.x, p.y); c.textAlign = 'left'; c.textBaseline = 'alphabetic'; c.globalAlpha = 0.5;
-        fillTextSafe(c, '文字', 0, 0, st.textSize * g.S);
+        fillTextSafe(c, '文字', -ax, -ay, st.textSize * g.S);
       }
       break;
     case 'dim':
@@ -1282,7 +1398,8 @@ function entDist(e, p) {
       return Math.hypot(dx, dy);
     }
     case 'text': {
-      const s = (e.size || 3) * doc.scale, l = toLocal(e, p);
+      const s = (e.size || 3) * doc.scale, l = toLocal(e, p), { ax, ay } = textOff(e);
+      l.x += ax; l.y += ay;
       const dx = Math.max(-l.x, 0, l.x - textWidth(e.text, s)), dy = Math.max(-s - l.y, 0, l.y - s * 0.25);
       return Math.hypot(dx, dy);   // 文字の枠からの距離（小さい文字もつかみやすく）
     }
@@ -1370,7 +1487,9 @@ function toolClick(p) {
       break;
     case 'text': {
       const t = prompt('文字を入力してください', '');
-      if (t) { pushUndo(); addEntity({ type: 'text', layer: 'note', x: p.x, y: p.y, text: t, size: st.textSize, rot: 0 }); changed(); }
+      if (t) { pushUndo(); const te = { type: 'text', layer: 'note', x: p.x, y: p.y, text: t, size: st.textSize, rot: 0 };
+        if (st.textAnchor !== 'bl') te.anchor = st.textAnchor;
+        addEntity(te); changed(); }
       break;
     }
     case 'sym': {
@@ -1398,6 +1517,22 @@ function toolClick(p) {
   }
   updateCursor(); updateStatus(); render();
 }
+// 描く設定から作る配線（電線の種類・太さ・表記を含む）
+function wireDefaults() {
+  const e = { type: 'wire', wtype: st.wireType, count: st.wireCount, r: st.wireR };
+  if (st.wireCable) { e.cable = st.wireCable; if (st.wireSize) e.csize = st.wireSize; }
+  if (st.wireMark) { e.mark = true; if (st.wireMarkDir === 'horiz') e.markDir = 'horiz'; }
+  return e;
+}
+// 点 p が中心にある記号（器具セットは中の各器具の中心）
+function symAtCenter(p) {
+  for (let i = doc.entities.length - 1; i >= 0; i--) {
+    const e = doc.entities[i];
+    if (e.type !== 'sym' || !isVisible(e)) continue;
+    for (const q of e.kind === 'set' ? setCenters(e) : [{ x: e.x, y: e.y }]) if (dist(q, p) < 1e-3) return e;
+  }
+  return null;
+}
 const omitDrawing = () => st.tool === 'wire' && st.wireMode === 'ends' && st.wireOmit;
 function finishWire() {
   if (omitDrawing() && st.wireEnd && st.pts.length < 2) {   // 留め地点がまだない
@@ -1410,8 +1545,10 @@ function finishWire() {
   const pts = all.filter((p, i, a) => i === 0 || dist(p, a[i - 1]) > 1e-6);
   if (pts.length >= 2) {
     pushUndo();
-    const e = { type: 'wire', layer: 'elec', wtype: st.wireType, count: st.wireCount, r: st.wireR, pts };
+    const e = { ...wireDefaults(), layer: 'elec', pts };
     if (omit && pts.length >= 3) { e.cut = pts.length - 2; e.arrow = st.wireArrow; }
+    const src = symAtCenter(pts[0]);   // 始点が記号の中心なら、その記号の色で引く（引いた時だけ。後で記号の色を変えても配線はそのまま）
+    if (src && src.color) e.color = src.color;
     addEntity(e);
     changed();
   }
@@ -1557,11 +1694,27 @@ function selectPress(screen) {
     st.drag = { type: 'label', id: lh.e.id, ref: lh.L.ref, start: { ...st.raw }, orig: { ...(lh.L.ref.lo || { x: 0, y: 0 }) }, before: JSON.stringify(doc), moved: false };
     refreshProps(); render(); return;
   }
+  const mh = markHit(st.raw, 2 / view.z);
+  if (mh) {   // 電線の表記をつかんだら、表記だけを動かす
+    st.sel = mh.e.id; st.vsel = null; showTab('props');
+    st.drag = { type: 'label', key: 'mo', id: mh.e.id, ref: mh.e, start: { ...st.raw }, orig: { ...(mh.e.mo || { x: 0, y: 0 }) }, before: JSON.stringify(doc), moved: false };
+    refreshProps(); render(); return;
+  }
+  const th = tickHit(st.raw, Math.max(4 / view.z, 0.3 * doc.scale));
+  if (th) {   // 条数の斜線をつかんだら、配線に沿って斜線だけを動かす
+    st.sel = th.e.id; st.vsel = null; showTab('props');
+    st.drag = { type: 'tick', id: th.e.id, s0: th.G.s, g0: polyProject(visPts(th.e), st.raw), before: JSON.stringify(doc), moved: false };
+    refreshProps(); render(); return;
+  }
   const h = hitTest(st.raw, tol);
   st.sel = h ? h.id : null;
   if (h) showTab('props');
   st.vsel = null;
-  if (h) {
+  if (h && h.type === 'text') {   // 文字：つかんだ所にいちばん近い角か中心を、吸着点に合わせて動かす
+    let ref = null;
+    for (const k of ['tl', 'tr', 'bl', 'br', 'mc']) { const q = textPt(h, k); if (!ref || dist(q, st.raw) < dist(ref, st.raw)) ref = q; }
+    st.drag = { type: 'move', id: h.id, text: true, ref, grab: { ...st.raw }, start: ref, orig: clone(h), before: JSON.stringify(doc), moved: false };
+  } else if (h) {
     const s = snapAt(st.raw, { exclude: h.id });
     st.drag = { type: 'move', id: h.id, start: { x: s.x, y: s.y }, orig: clone(h), before: JSON.stringify(doc), moved: false };
   } else startPan(screen);   // 何もない所をドラッグ → 画面移動
@@ -1609,16 +1762,27 @@ function dragMove() {
         return;
       }
     }
-    const dx = st.cur.x - d.start.x, dy = st.cur.y - d.start.y;
+    let to = st.cur;
+    if (d.text) {   // 文字：つかんだ角（中心）を、マウスに付いていく位置で吸着させる
+      const v = { x: d.ref.x + st.raw.x - d.grab.x, y: d.ref.y + st.raw.y - d.grab.y };
+      to = st.ctrl ? { ...v, type: null } : snapAt(v, { exclude: e.id });
+      st.snap = to.type ? to : null;
+    }
+    const dx = to.x - d.start.x, dy = to.y - d.start.y;
     if (!d.moved && !dx && !dy) return;
     markMoved(d); translateFrom(e, d.orig, dx, dy);
   } else if (d.type === 'label' && e) {   // 用紙上で 0.1mm 刻み
     const S = doc.scale, q = v => Math.round(v * 10) / 10;
     const x = q(d.orig.x + (st.raw.x - d.start.x) / S), y = q(d.orig.y + (st.raw.y - d.start.y) / S);
-    const o = d.ref.lo || { x: 0, y: 0 };
+    const key = d.key || 'lo', o = d.ref[key] || { x: 0, y: 0 };
     if (o.x === x && o.y === y) return;
     markMoved(d);
-    if (!x && !y) delete d.ref.lo; else d.ref.lo = { x, y };
+    if (!x && !y) delete d.ref[key]; else d.ref[key] = { x, y };
+  } else if (d.type === 'tick' && e) {   // 斜線を配線に沿って（見える配線の始点からの長さ）
+    const P = visPts(e), L = polyLen(P);
+    const v = Math.round(Math.max(0, Math.min(L, d.s0 + polyProject(P, st.raw) - d.g0)));
+    if (e.tick === v) return;
+    markMoved(d); e.tick = v;
   } else if (d.type === 'vertex' && e) {
     const p = keyPts(e)[d.vi];
     if (!d.moved && p.x === st.cur.x && p.y === st.cur.y) return;
@@ -1779,6 +1943,48 @@ function labelBox(value, labels, onChange) {
   });
   return s;
 }
+// 候補のプルダウン＋「その他（入力）」。o.none: 空の選択肢の名前（null で出さない）、o.ask: 入力のときの説明、o.fmt: 表示名
+function pickBox(value, list, onChange, o = {}) {
+  const OTHER = '\u0000other';
+  list = [...(list || [])];
+  if (value && !list.includes(value)) list.push(value);
+  const s = el('select', {});
+  if (o.none !== null) s.append(el('option', { value: '' }, o.none || '（なし）'));
+  for (const l of list) s.append(el('option', { value: l }, o.fmt ? o.fmt(l) : l));
+  s.append(el('option', { value: OTHER }, 'その他（入力）…'));
+  s.value = value || '';
+  s.addEventListener('change', () => {
+    if (s.value !== OTHER) { onChange(s.value); return; }
+    const t = prompt(o.ask || '入力してください', value || '');
+    if (t == null || !t.trim()) { s.value = value || ''; return; }
+    onChange(t.trim());
+    refreshProps();
+  });
+  return s;
+}
+// 電線の種類を変えたときの太さ：候補にない太さなら、その種類のいちばん細いものに
+const sizeFor = (cable, z) => (!CABLES[cable] || CABLES[cable].includes(z) ? z : CABLES[cable][0]);
+// 電線の種類・太さ・表記の欄。get(k) / put(obj) で描く設定とプロパティの両方に使う
+function cableRows(box, get, put, sel) {
+  const cable = get('cable');
+  box.append(row('電線', pickBox(cable, Object.keys(CABLES), v => put(v ? { cable: v, csize: sizeFor(v, get('csize')) } : { cable: undefined, csize: undefined }),
+    { none: '（指定しない）', ask: '電線の種類を入力してください（例：EM-EEF、CV）' })));
+  if (cable) box.append(row('太さ', pickBox(get('csize'), CABLES[cable] || [], v => put({ csize: v || undefined }),
+    { none: '（なし）', ask: '太さを入力してください（例：5.5、3.5sq）', fmt: z => sizeLabel(cable, z) + (/^\d+(\.\d+)?$/.test(z) && !SQ_CABLES.includes(cable) ? ' mm' : '') })));
+  box.append(row('表記する', el('input', { type: 'checkbox', checked: !!get('mark'), disabled: !cable, title: cable ? '条数の斜線のそばに電線の種類と太さを書く' : '電線を選ぶと表記できます',
+    onchange: ev => put({ mark: ev.target.checked || undefined }) })));
+  if (cable && get('mark')) {
+    box.append(row('表記の向き', selectBox(MARK_DIRS, get('markDir') || 'along', v => put({ markDir: v === 'along' ? undefined : v }))));
+    if (sel) box.append(el('div', { class: 'empty' }, `図面に「${markText(sel)}」と表記します。文字をドラッグで表記だけ動かせます`));
+  }
+}
+// 文字の基準点（3×3 のボタン）
+function anchorGrid(value, onChange) {
+  const g = el('div', { class: 'anchorgrid', role: 'radiogroup' });
+  for (const [k, n] of TEXT_ANCHORS) g.append(el('button', { type: 'button', class: k === value ? 'on' : '', title: n + (k === 'bl' ? '（標準）' : ''), 'aria-label': n,
+    onclick: ev => { ev.preventDefault(); onChange(k); } }));
+  return g;
+}
 // 色のプルダウン（左に色見本）。layerName を渡すと先頭に「レイヤー色」（値は ''）を置く
 function colorDrop(value, onChange, layerName) {
   value = (value || '').toLowerCase();
@@ -1840,7 +2046,7 @@ function tally() {
     if (e.type !== 'wire') continue;
     let len = 0;
     for (let i = 0; i < e.pts.length - 1; i++) len += dist(e.pts[i], e.pts[i + 1]);
-    const key = [WIRE_TYPES[e.wtype] || e.wtype, (e.count || 2) + '本'].join('\t');
+    const key = [WIRE_TYPES[e.wtype] || e.wtype, cableName(e), (e.count || 2) + '本'].join('\t');
     wires.set(key, (wires.get(key) || 0) + len);
   }
   return { rows: [...rows].sort(), wires: [...wires].sort(), mats: [...mats].sort() };
@@ -1864,10 +2070,10 @@ function refreshTally() {
     box.append(el('div', { class: 'empty' }, '配線器具 1 か所につきボックス 1 個。器具セットはセットの「ボックス」の大きさで数えます'));
   }
   if (wires.length) {
-    const t2 = el('table', { class: 'tally' }, el('tr', {}, el('th', {}, '配線'), el('th', {}, '本数'), el('th', {}, '図上の長さ')));
+    const t2 = el('table', { class: 'tally' }, el('tr', {}, el('th', {}, '配線'), el('th', {}, '電線'), el('th', {}, '本数'), el('th', {}, '図上の長さ')));
     for (const [k, len] of wires) {
-      const [type, cnt] = k.split('\t');
-      t2.append(el('tr', {}, el('td', {}, type), el('td', {}, cnt), el('td', { class: 'num' }, (len / 1000).toFixed(1) + ' m')));
+      const [type, cable, cnt] = k.split('\t');
+      t2.append(el('tr', {}, el('td', {}, type), el('td', {}, cable || '—'), el('td', {}, cnt), el('td', { class: 'num' }, (len / 1000).toFixed(1) + ' m')));
     }
     box.append(el('h3', {}, '配線'), t2);
     box.append(el('div', { class: 'empty' }, '長さは図面上の水平距離です。立ち上がり・余長は含みません'));
@@ -1875,7 +2081,7 @@ function refreshTally() {
   const copy = el('button', { type: 'button', onclick: () => {
     const lines = ['器具\t傍記\t壁付き\t品番\t数', ...rows.map(([k, n]) => k + '\t' + n)];
     if (mats.length) lines.push('', '材料\t数', ...mats.map(([k, n]) => k + '\t' + n));
-    if (wires.length) lines.push('', '配線\t本数\t長さ(m)', ...wires.map(([k, l]) => k + '\t' + (l / 1000).toFixed(1)));
+    if (wires.length) lines.push('', '配線\t電線\t本数\t長さ(m)', ...wires.map(([k, l]) => k + '\t' + (l / 1000).toFixed(1)));
     const txt = lines.join('\n');
     (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(() => toast('コピーしました（Excel に貼り付けできます）'), () => prompt('コピーしてください', txt));
   } }, '表をコピー');
@@ -1897,6 +2103,7 @@ function toolProps(box, title) {
   }
   if (st.tool === 'text') {
     box.append(row('大きさ', sizeBox(st.textSize, v => { st.textSize = v; render(); })));
+    box.append(row('基準点', anchorGrid(st.textAnchor, k => { st.textAnchor = k; refreshProps(); render(); })));
     box.append(el('div', { class: 'empty' }, '印刷したときの文字の高さ（mm）。置いた後も、選択するとプロパティで大きさ・内容を変えられます'));
   }
   if (st.tool === 'line') {
@@ -1912,6 +2119,11 @@ function toolProps(box, title) {
       v => { st.wireMode = v; st.pts = []; st.wireEnd = null; refreshProps(); updateCursor(); updateStatus(); render(); })));
     box.append(row('種類', selectBox(WIRE_TYPES, st.wireType, v => { st.wireType = v; render(); })));
     box.append(row('電線本数', numBox(st.wireCount, v => { st.wireCount = Math.max(1, Math.round(v)); render(); }, { min: 1, max: 9, step: 1 })));
+    const SK = { cable: 'wireCable', csize: 'wireSize', mark: 'wireMark', markDir: 'wireMarkDir' };
+    cableRows(box, k => st[SK[k]], o => {
+      for (const [k, v] of Object.entries(o)) st[SK[k]] = v === undefined ? (k === 'markDir' ? 'along' : k === 'mark' ? false : '') : v;
+      refreshProps(); render();
+    });
     box.append(row('角の丸み', numBox(st.wireR, v => { st.wireR = Math.max(0, v); render(); }, { min: 0, step: 1, title: '用紙上の半径 mm' })));
     if (st.wireMode === 'ends') {
       box.append(row('配線省略', el('input', { type: 'checkbox', checked: st.wireOmit, onchange: ev => { st.wireOmit = ev.target.checked; refreshProps(); updateStatus(); render(); } })));
@@ -1993,6 +2205,20 @@ function refreshProps() {
       title.textContent = '配線';
       box.append(row('種類', selectBox(WIRE_TYPES, e.wtype, v => set('wtype', v))));
       box.append(row('電線本数', numBox(e.count || 2, v => set('count', Math.max(1, Math.round(v))), { min: 1, max: 9, step: 1 })));
+      cableRows(box, k => e[k], o => {
+        pushUndo();
+        for (const [k, v] of Object.entries(o)) { if (v === undefined) delete e[k]; else e[k] = v; }
+        if (!e.cable) { delete e.mark; delete e.markDir; delete e.mo; }
+        changed();
+      }, e);
+      const resetRow = (label, moved, hint, fn) => box.append(row(label, el('div', { class: 'inline' },
+        el('span', { class: 'muted', style: 'flex:1;align-self:center;color:var(--muted)' }, moved ? '動かしてあります' : '標準'),
+        el('button', { type: 'button', disabled: !moved, title: hint, onclick: ev => { ev.preventDefault(); pushUndo(); fn(); changed(); } }, '元に戻す'))));
+      if (e.mark && e.cable) resetRow('表記の位置', !!e.mo, '表記を斜線のそばの標準の位置へ戻す', () => { delete e.mo; });
+      if ((e.count || 2) >= 3) {
+        resetRow('斜線の位置', e.tick != null, '斜線をいちばん長い区間の中央（自動）へ戻す', () => { delete e.tick; });
+        box.append(el('div', { class: 'empty' }, '条数の斜線はドラッグで配線に沿って動かせます'));
+      }
       box.append(row('角の丸み', numBox(e.r ?? 4, v => set('r', Math.max(0, v)), { min: 0, step: 1, title: '用紙上の半径 mm。0で角ばる' })));
       box.append(row('配線省略', el('input', { type: 'checkbox', checked: isOmitted(e), onchange: ev => {
         pushUndo();
@@ -2028,7 +2254,16 @@ function refreshProps() {
       box.append(row('内容', textBox(e.text, v => { if (v.trim()) set('text', v); else refreshProps(); })));
       box.append(row('大きさ', sizeBox(e.size || 3, v => { st.textSize = v; set('size', v); })));
       box.append(row('回転°', numBox(e.rot || 0, v => set('rot', normDeg(v)), { step: 90 })));
-      box.append(el('div', { class: 'empty' }, '文字をダブルクリックしても内容を書き換えられます'));
+      box.append(row('基準点', anchorGrid(e.anchor || 'bl', k => {   // 文字は動かさず、基準点だけを付け替える
+        if (k === (e.anchor || 'bl')) return;
+        pushUndo();
+        const q = textPt(e, k);
+        e.x = q.x; e.y = q.y;
+        if (k === 'bl') delete e.anchor; else e.anchor = k;
+        st.textAnchor = k;
+        changed();
+      })));
+      box.append(el('div', { class: 'empty' }, '基準点は、内容や大きさを変えても動かない点です（右下にすると右端がそろいます）。ドラッグで動かすときは、つかんだ所にいちばん近い角か中心が吸着点に合います。文字をダブルクリックしても内容を書き換えられます'));
       break;
     case 'sym': {
       const d = SYM[e.kind] || { name: e.kind };
