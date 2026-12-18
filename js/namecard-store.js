@@ -21,7 +21,10 @@
   /* 取付場所あり（12/18）: 列と段を1つずつ減らし、カードの間を広げる。
    * 横: 左右の余白 18mm のまま 4列 → ピッチ (146-26)/3 = 40mm
    * 縦: 14段・ピッチ 18mm（隙間 7mm）。最上段の上にも取付場所の隙間を取り、全体（隙間7+13×18+11=252mm）を用紙の上下中央に → 上余白 2.5+7 = 9.5mm */
-  const LAYOUT_P_DEF = { w: 26, h: 11, cols: 4, rows: 14, px: 40, py: 18, ml: 18, mt: 9.5, font: 4, bold: false, font2: 3 };
+  const LAYOUT_P_DEF = { w: 26, h: 11, cols: 4, rows: 14, px: 40, py: 18, ml: 18, mt: 9.5, font: 4, bold: false, font2: 4.5 };
+  /* 取付場所ありの配置も同じ仕組み（12/18 取付場所の文字 3→4.5mm） */
+  const LAYOUT_P_V = 2;
+  const OLD_P_DEFS = { 1: { font2: 3 } };
   const FG = [['black', '黒', '#000000'], ['white', '白', '#ffffff'], ['gray', 'グレー', '#7f7f7f'], ['beige', 'ベージュ', '#c9b48a']];
   const BG = [['white', '白', '#ffffff'], ['gray', 'グレー', '#a6a6a6'], ['beige', 'ベージュ', '#e8dcc3'], ['rikyu', '利休', '#8c8763'], ['dark', '濃グレー', '#4d4d4d']];
 
@@ -48,6 +51,12 @@
       if (o && Object.keys(o).every(k => layout[k] === o[k])) for (const k of Object.keys(o)) layout[k] = LAYOUT_DEF[k];
     }
     layout.lv = LAYOUT_V;
+    const lvP = (d.layoutP && +d.layoutP.lv) || 1;
+    for (let v = lvP; v < LAYOUT_P_V; v++) {
+      const o = OLD_P_DEFS[v];
+      if (o && Object.keys(o).every(k => layoutP[k] === o[k])) for (const k of Object.keys(o)) layoutP[k] = LAYOUT_P_DEF[k];
+    }
+    layoutP.lv = LAYOUT_P_V;
     return { v: 1, layout, layoutP, place: d.place === undefined ? true : !!d.place, sheets, last: d.last || '' };
   }
   function load() { try { return norm(JSON.parse(localStorage.getItem(KEY) || 'null')); } catch (e) { return norm(null); } }

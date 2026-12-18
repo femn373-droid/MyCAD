@@ -261,7 +261,7 @@ $('#side').addEventListener('click', async e => {
     persist(null); renderSide(); renderSheet();
   } else if (a === 'resetl') {
     if (!await ask(D.place ? '取付場所ありの寸法と文字の設定を初期値（カード 26×11mm、4列×14段、ピッチ 40×18mm）に戻します。' : '寸法と文字の設定を初期値（カード 26×11mm、5列×15段、ピッチ 30×17mm）に戻します。', '戻す')) return;
-    if (D.place) D.layoutP = { ...NC.LAYOUT_P_DEF }; else D.layout = { ...NC.LAYOUT_DEF, lv: D.layout.lv };
+    if (D.place) D.layoutP = { ...NC.LAYOUT_P_DEF, lv: D.layoutP.lv }; else D.layout = { ...NC.LAYOUT_DEF, lv: D.layout.lv };
     persist(null); renderSide(); renderSheet();
   } else if (a === 'addpage') { snap(); view.pages = pageCount(view) + 1; persist(view); renderSheet(); }
   else if (a === 'clear') {
