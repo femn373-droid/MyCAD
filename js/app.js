@@ -20,6 +20,9 @@ const cableName = e => (e.cable ? e.cable + sizeLabel(e.cable, e.csize) : '');
 const markText = e => (e.cable ? `${cableName(e)}-${e.count || 2}C` : '');   // 図面への表記（例：VVF2.0-3C）
 const MARK_DIRS = { along: '配線に沿う', horiz: '横書き' };
 const MARK_SIZE = 2;   // 表記の文字の大きさ（用紙 mm）
+// 回路番号：100V は○、200V は◎で囲む。文字の大きさは用紙 mm
+const VOLTS = { 100: '100V ○', 200: '200V ◎' };
+const CIRC_SIZE = 2;
 // 文字の基準点：縦(t/m/b)＋横(l/c/r)。b は文字の並ぶ線（今までの「左下」と同じ）
 const TEXT_ANCHORS = [['tl', '左上'], ['tc', '上'], ['tr', '右上'], ['ml', '左'], ['mc', '中央'], ['mr', '右'], ['bl', '左下'], ['bc', '下'], ['br', '右下']];
 const ANCH_H = { l: 0, c: 0.5, r: 1 }, ANCH_V = { t: -0.88, m: -0.44, b: 0 };
@@ -51,7 +54,9 @@ const DEFAULT_LAYERS = [
 const HILITE = '#ff6d00';
 const SNAP_NAMES = { end: '端点', center: '中心', int: '交点', face: '面', mid: '中点', near: '線上', grid: 'グリッド', ortho: '直交', angle: '15°刻み', angle2: '15°刻み・終点へ' };
 const HINTS = {
-  select: 'クリックで選択／ドラッグで移動（傍記の文字をドラッグで傍記だけ移動）／何もない所をドラッグで画面移動／端点ドラッグで変形／Delete:削除 R:回転 F:反転',
+  select: 'クリックで選択／Shift＋クリック:選択に足す・外す／Shift＋何もない所をドラッグ:範囲選択／ドラッグで移動（移動中にShiftで水平・垂直に固定）／何もない所をドラッグ:画面移動／Delete:削除 R:回転 F:反転',
+  moving: '移動中：Shift を押している間は水平・垂直に固定／Ctrl を押している間はスナップ無効',
+  boxing: '範囲選択：四角にすっぽり入った図形を選択に足します',
   wall: 'クリックで連続壁／数値+Enterで長さ指定／右クリック・Escで終了／厚さは描く方向に向かって左・右',
   line: 'クリックで連続線／数値+Enterで長さ指定／右クリック・Escで終了／Shift:水平垂直',
   wire: 'クリックで経由点／ダブルクリック・Enter・右クリックで確定／記号の中心に吸着',
@@ -116,7 +121,7 @@ function newDoc() {
   return {
     app: 'MyCAD', version: 2,
     meta: { title: '', author: '', date: today() },
-    scale: 50, grid: 910, snapDiv: 2, showCenter: true, centerColor: '#2f7fd6', printColor: true, devSize: 0.7, fixSize: 0.7,
+    scale: 50, grid: 910, snapDiv: 2, showCenter: true, centerColor: '#2f7fd6', printColor: true, devSize: 0.7, fixSize: 0.7, showCirc: true,
     paper: { size: 'A3', landscape: true, x: 0, y: 0 },
     layers: clone(DEFAULT_LAYERS),
     entities: [], nextId: 1,
@@ -126,11 +131,7 @@ function normalize(d) {
   const out = Object.assign(newDoc(), d);
   out.meta = Object.assign(newDoc().meta, d.meta || {});
   out.paper = Object.assign(newDoc().paper, d.paper || {});
-  const layers = Array.isArray(d.layers) ? d.layers : [];
-  // 保存されたレイヤーの順番（重なり順）を保ち、足りないレイヤーを補う
-  out.layers = layers.filter(x => DEFAULT_LAYERS.some(L => L.id === x.id))
-    .map(x => Object.assign({}, DEFAULT_LAYERS.find(L => L.id === x.id), x));
-  for (const L of DEFAULT_LAYERS) if (!out.layers.some(x => x.id === L.id)) out.layers.push(Object.assign({}, L));
+  out.layers = normLayers(d.layers);
   out.entities = Array.isArray(d.entities) ? d.entities : [];
   out.nextId = Math.max(out.nextId || 1, ...out.entities.map(e => (e.id || 0) + 1), 1);
   for (const e of out.entities) if (e.id == null) e.id = out.nextId++;   // 番号のない図形に番号を振る
@@ -138,6 +139,28 @@ function normalize(d) {
   // 大きさを変える前の図面：壁付きの記号を新しい大きさの位置へ寄せ直す
   if (d.devSize == null || d.fixSize == null) refitSyms(out, { devSize: d.devSize ?? 1, fixSize: d.fixSize ?? 1 });
   return out;
+}
+// レイヤー：保存された順番（重なり順）・追加したレイヤー・親子関係を保ち、初期の 5 つが足りなければ補う
+function normLayers(src) {
+  const list = [], seen = new Set();
+  for (const x of Array.isArray(src) ? src : []) {
+    if (!x || typeof x.id !== 'string' || !x.id || seen.has(x.id)) continue;
+    seen.add(x.id);
+    const base = DEFAULT_LAYERS.find(L => L.id === x.id) || { name: x.id, visible: true, locked: false, color: '' };
+    const L = Object.assign({}, base, x);
+    if (typeof L.name !== 'string' || !L.name) L.name = base.name || x.id;
+    list.push(L);
+  }
+  for (const L of DEFAULT_LAYERS) if (!seen.has(L.id)) list.push(Object.assign({}, L));
+  // 親がない・自分の子孫を親にしている（輪）ものは、親なしにする
+  const ids = new Set(list.map(L => L.id));
+  for (const L of list) {
+    if (L.parent == null) { delete L.parent; continue; }
+    let p = L.parent, n = 0, ok = ids.has(p);
+    while (ok && p != null && n++ < 50) { if (p === L.id) ok = false; else p = (list.find(x => x.id === p) || {}).parent; }
+    if (!ok || n >= 50) delete L.parent;
+  }
+  return list;
 }
 // 倍率が old（{devSize, fixSize}）→ 今の値に変わったとき、壁に付いている記号を新しい位置へ寄せる
 function refitSyms(D, old) {
@@ -174,7 +197,7 @@ const st = {
   tool: 'select', pts: [], raw: { x: 0, y: 0 }, cur: { x: 0, y: 0 }, snap: null,
   mouse: null, mouseIn: false,
   ortho: false, osnap: true, gsnap: true, shift: false, ctrl: false, space: false,
-  input: '', sel: null, drag: null, pan: null, rdown: null,
+  input: '', sel: null, sels: [], drag: null, pan: null, rdown: null,
   place: { kind: null, rot: 0, rotUser: 0, flip: false, label: '', w: 0,
     lockId: null, hover: null, attached: false, d1: undefined, d2: undefined, t1: null, t1Wall: null, span: null },
   placePick: true, colFit: true, colSize: 120,
@@ -187,16 +210,73 @@ const st = {
   textSize: 3,   // 文字の大きさ（用紙上の mm＝印刷したときの文字の高さ）
   textAnchor: 'bl',   // 文字の基準点（置くときにクリックした点が文字のどこに来るか）
   wireCable: 'VVF', wireSize: '1.6', wireMark: false, wireMarkDir: 'along',   // 電線の種類・太さ、図面への表記
+  wireCirc: '', wireVolt: '100',   // 回路番号と電圧（続けて引く配線に引き継ぐ）
+  hl: [],          // ハイライトするレイヤー（画面だけ。保存しない）
+  layerSel: null,  // レイヤー一覧で選んでいるレイヤー
+  layerPreview: null,   // レイヤー削除の確認中：中身を目立たせるレイヤー id の一覧
 };
 const undoStack = [], redoStack = [];
 let fileHandle = null;
 
 const paperSize = () => { const [w, h] = PAPER[doc.paper.size] || PAPER.A3; return doc.paper.landscape ? [w, h] : [h, w]; };
-const layerOf = e => doc.layers.find(l => l.id === e.layer);
-const isVisible = e => { const l = layerOf(e); return !l || l.visible; };
-const isEditable = e => { const l = layerOf(e); return !l || (l.visible && !l.locked); };
+const layerById = id => doc.layers.find(l => l.id === id);
+const layerOf = e => layerById(e.layer);
+// レイヤーとその親・祖先（自分が先頭）
+function layerChain(id) {
+  const out = [];
+  let L = layerById(id);
+  while (L && out.length < 50 && !out.includes(L)) { out.push(L); L = L.parent != null ? layerById(L.parent) : null; }
+  return out;
+}
+const kidsOf = id => doc.layers.filter(L => (L.parent ?? null) === id);
+// 子孫を含むレイヤーの id（自分も含む）
+function subtreeIds(id) {
+  const out = [id];
+  for (let i = 0; i < out.length; i++) for (const k of kidsOf(out[i])) if (!out.includes(k.id)) out.push(k.id);
+  return out;
+}
+// 親を隠す・ロックすると子にも効く。色は自分 → 親 → … の順に、最初に決まっている色
+const layerShown = id => layerChain(id).every(L => L.visible);
+const layerLocked = id => layerChain(id).some(L => L.locked);
+const layerColor = id => { for (const L of layerChain(id)) if (L.color) return L.color; return ''; };
+const isVisible = e => !layerById(e.layer) || layerShown(e.layer);
+const isEditable = e => !layerById(e.layer) || (layerShown(e.layer) && !layerLocked(e.layer));
+// 物を置けるのは子のないレイヤー。子があれば、その最初の子（さらに子があればその最初の子）へ
+function leafLayer(id) {
+  let L = layerById(id), n = 0;
+  while (L && n++ < 50) { const k = kidsOf(L.id); if (!k.length) return L.id; L = k[0]; }
+  return id;
+}
+// id がレイヤー root の下（root 自身を含む）にあるか
+const underLayer = (id, root) => layerChain(id).some(L => L.id === root);
+// 描く順（奥から手前）：親のすぐ後に子を、兄弟は配列の順に
+function layerOrder() {
+  const out = [], walk = pid => { for (const L of kidsOf(pid)) if (!out.includes(L)) { out.push(L); walk(L.id); } };
+  walk(null);
+  for (const L of doc.layers) if (!out.includes(L)) out.push(L);   // 念のため（壊れた親子）
+  return out;
+}
+const layerDepth = id => layerChain(id).length - 1;
+const layerPath = id => layerChain(id).map(L => L.name).reverse().join(' / ');
+// 選べるレイヤー（子のないもの）の一覧 { id: 表示名 }
+function leafOptions(exclude) {
+  const o = {}, ex = exclude || [];
+  for (const L of layerOrder()) {
+    if (ex.includes(L.id) || kidsOf(L.id).some(k => !ex.includes(k.id))) continue;
+    o[L.id] = layerPath(L.id);
+  }
+  return o;
+}
 const byId = id => doc.entities.find(e => e.id === id);
-const selEnt = () => (st.sel != null ? byId(st.sel) : null);
+// 選択：st.sels が選んでいる図形の id すべて。st.sel は最後に選んだ 1 つ（1 つだけ選んでいるときの編集・つまみ用）
+const selList = () => st.sels.map(byId).filter(Boolean);
+const selEnt = () => (st.sels.length === 1 && st.sel != null ? byId(st.sel) : null);
+function selectOnly(id) { st.sel = id ?? null; st.sels = id != null ? [id] : []; st.vsel = null; }
+function selectMany(ids) {
+  st.sels = [...new Set(ids)];
+  st.sel = st.sels.length ? st.sels[st.sels.length - 1] : null;
+  st.vsel = null;
+}
 const toWorld = (sx, sy) => ({ x: (sx - view.ox) / view.z, y: (sy - view.oy) / view.z });
 const toScreen = p => ({ x: p.x * view.z + view.ox, y: p.y * view.z + view.oy });
 const snapStep = () => doc.grid / (doc.snapDiv || 2);
@@ -223,7 +303,8 @@ function redo() {
 function changed() { scheduleAutosave(); refreshProps(); refreshTally(); render(); }
 function addEntity(e) {
   e.id = doc.nextId++;
-  if (st.drawLayer && doc.layers.some(L => L.id === st.drawLayer)) e.layer = st.drawLayer;
+  if (st.drawLayer && layerById(st.drawLayer)) e.layer = st.drawLayer;
+  if (e.layer) e.layer = leafLayer(e.layer);   // 子のあるレイヤーなら、その最初の子へ
   if (st.color && !e.color) e.color = st.color;
   doc.entities.push(e);
   return e;
@@ -323,6 +404,36 @@ function drawMark(c, e) {
   fillTextSafe(c, M.text, 0, 0, M.size);
   c.restore();
 }
+// 回路番号の位置。斜線（なければいちばん長い区間の中央）のそば、表記と反対の側（配線の「下」）。
+// e.co は手で動かしたずれ（用紙 mm・画面の向き）
+function circSpot(e) {
+  const text = e.circ != null ? String(e.circ).trim() : '';
+  if (!text || !doc.showCirc) return null;
+  const S = doc.scale, G = tickGeom(e, S);
+  if (!G) return null;
+  const size = CIRC_SIZE * S, w = textWidth(text, size);
+  const dbl = String(e.volt) === '200';
+  const r = Math.max(size * 0.78, w / 2 + 0.45 * S), R = dbl ? r + 0.45 * S : r;   // ○の半径（◎は外側の円）
+  let a = Math.atan2(G.u.y, G.u.x);
+  if (a >= Math.PI / 2 - 1e-6) a -= Math.PI; else if (a < -Math.PI / 2 - 1e-6) a += Math.PI;
+  const dn = { x: -Math.sin(a), y: Math.cos(a) };   // 配線の「下」の向き（表記の反対）
+  const off = G.ext + 0.6 * S + R, o = e.co || { x: 0, y: 0 };
+  const bx = G.m.x + dn.x * off, by = G.m.y + dn.y * off;
+  return { text, size, r, R, dbl, bx, by, x: bx + o.x * S, y: by + o.y * S };
+}
+function drawCirc(c, e, g) {
+  const C = circSpot(e);
+  if (!C) return;
+  c.save();
+  c.setLineDash([]); c.lineWidth = g.L(0.18);
+  c.fillStyle = g.bg; c.beginPath(); c.arc(C.x, C.y, C.R, 0, Math.PI * 2); c.fill();   // 下の線を隠して読みやすく
+  c.fillStyle = c.strokeStyle;
+  c.beginPath(); c.arc(C.x, C.y, C.r, 0, Math.PI * 2); c.stroke();
+  if (C.dbl) { c.beginPath(); c.arc(C.x, C.y, C.R, 0, Math.PI * 2); c.stroke(); }
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  fillTextSafe(c, C.text, C.x, C.y + C.size * 0.04, C.size);
+  c.restore();
+}
 // 文字の基準点の、文字の並ぶ線の左端からのずれ（文字の向きの実寸）
 function textOff(e) {
   const a = e.anchor || 'bl', s = (e.size || 3) * doc.scale;
@@ -400,7 +511,7 @@ function nearestWallOf(p, px, type) {
   let best = null, bd = Infinity;
   for (const e of doc.entities) {
     if (e.type !== type || !isVisible(e)) continue;
-    if (type === 'line' && e.layer !== 'arch') continue;   // 文字レイヤーの引出線などには付けない
+    if (type === 'line' && !underLayer(e.layer, 'arch')) continue;   // 文字レイヤーの引出線などには付けない
     const w = wallSeg(e);
     if (!w) continue;
     const d = distToSeg(p, w.a, w.b).d - Math.max(w.tl, w.tr);
@@ -537,7 +648,7 @@ function snapAt(p, opt = {}) {
   if (st.osnap) {
     const near = [];
     for (const e of doc.entities) {
-      if (!isVisible(e) || e.id === opt.exclude) continue;
+      if (!isVisible(e) || e.id === opt.exclude || (opt.excludes && opt.excludes.includes(e.id))) continue;
       if (e.type === 'sym') { for (const q of e.kind === 'set' ? setCenters(e) : [{ x: e.x, y: e.y }]) take(q, 'center'); continue; }
       for (const q of e.type === 'wire' ? visPts(e) : keyPts(e)) take(q, 'end');
       for (const [a, b] of segsOf(e)) {
@@ -563,7 +674,7 @@ function basePoint() {
 }
 function updateCursor() {
   if (st.tool === 'sym') { placeCursor(placeDef()); return; }
-  let s = st.ctrl ? { x: st.raw.x, y: st.raw.y, type: null } : snapAt(st.raw, { exclude: st.drag && st.drag.id });
+  let s = st.ctrl ? { x: st.raw.x, y: st.raw.y, type: null } : snapAt(st.raw, { exclude: st.drag && st.drag.id, excludes: st.drag && st.drag.group && st.drag.group.map(x => x.id) });
   const b = basePoint();
   if (st.tool === 'wire' && st.wireEnd && b && !st.ctrl) { st.snap = bendSnap(b, st.wireEnd, st.raw); st.cur = { x: st.snap.x, y: st.snap.y }; return; }
   if ((st.ortho || st.shift) && b) {
@@ -679,23 +790,33 @@ function makeEnv(px, screen) {
 function colorFor(e, g) {
   if (g.mono) return '#000';
   if (e.color) return e.color;
-  const L = layerOf(e);
-  return (L && L.color) || '#1a1a1a';
+  return layerColor(e.layer) || '#1a1a1a';
 }
 
 function drawDoc(c, g) {
   // レイヤー内の重なり順：壁 → 旧形式の太線 → 配線 → 記号（建具の白抜き）→ 線 → 寸法 → 文字
   const rank = e => e.type === 'line' ? (e.style === 'wall' ? 0 : 3)
     : ({ wire: 1, sym: 2, dim: 4, text: 5 }[e.type] ?? 6);
-  for (const L of doc.layers) {
-    if (!L.visible) continue;
-    const ents = doc.entities.filter(e => e.layer === L.id);
+  const known = new Set(doc.layers.map(L => L.id));
+  const groups = layerOrder().map(L => [L, doc.entities.filter(e => e.layer === L.id)]);
+  groups.unshift([null, doc.entities.filter(e => !known.has(e.layer))]);   // レイヤーのない図形（念のため）
+  for (const [L, ents] of groups) {
+    if (L && !layerShown(L.id)) continue;
+    c.save();
+    if (g.screen && L && layerFaded(L.id)) c.globalAlpha = 0.18;   // ハイライト中・削除の確認中：ほかのレイヤーは薄く
     drawWalls(c, ents.filter(e => e.type === 'wall'), g);
     const rest = ents.filter(e => e.type !== 'wall').map((e, i) => [rank(e), i, e]);
     rest.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     for (const [, , e] of rest) drawEntity(c, e, g, colorFor(e, g));
+    c.restore();
   }
   drawFrame(c, g);
+}
+// 画面で薄く表示するレイヤーか（ハイライトしたレイヤー・削除の確認中の中身以外）
+function layerFaded(id) {
+  if (st.layerPreview) return !st.layerPreview.includes(id);
+  if (st.hl.length) return !layerChain(id).some(L => st.hl.includes(L.id));
+  return false;
 }
 // 壁はまとめて描く：輪郭を太めに描いてから中を白で塗り、重なった部分の線を消す
 function drawWalls(c, walls, g, colorOverride) {
@@ -814,6 +935,7 @@ function drawWire(c, e, g) {
     c.restore();
   } else drawWireBody(c, e, g);
   drawMark(c, e);   // 表記は交差の切れ目で欠けないよう、切り抜きの外で
+  drawCirc(c, e, g);
 }
 function drawWireBody(c, e, g) {
   const S = g.S;
@@ -1001,6 +1123,16 @@ function markHit(p, tol) {
     const dx = p.x - M.x, dy = p.y - M.y, cs = Math.cos(M.ang), sn = Math.sin(M.ang);
     const lx = dx * cs + dy * sn, ly = -dx * sn + dy * cs;
     if (Math.abs(lx) <= M.w / 2 + tol && Math.abs(ly) <= M.size * 0.6 + tol) return { e, M };
+  }
+  return null;
+}
+// 点 p にある回路番号（○の中）
+function circHit(p, tol) {
+  for (let i = doc.entities.length - 1; i >= 0; i--) {
+    const e = doc.entities[i];
+    if (e.type !== 'wire' || !e.circ || !isEditable(e)) continue;
+    const C = circSpot(e);
+    if (C && Math.hypot(p.x - C.x, p.y - C.y) <= C.R + tol) return { e, C };
   }
   return null;
 }
@@ -1300,7 +1432,27 @@ function renderNow() {
   drawGrid(ctx);
   drawDoc(ctx, g);
   const e = selEnt();
+  if (st.layerPreview) {   // レイヤー削除の確認中：中身を目立たせる
+    ctx.save(); ctx.globalAlpha = 0.9;
+    for (const x of doc.entities) if (st.layerPreview.includes(x.layer)) drawEntity(ctx, x, g, '#d32f2f');
+    ctx.restore();
+  }
   if (e && isVisible(e)) { ctx.save(); ctx.globalAlpha = 0.9; drawEntity(ctx, e, g, st.tool === 'erase' ? '#d32f2f' : HILITE); ctx.restore(); }
+  else if (st.sels.length > 1) {   // 複数選択
+    ctx.save(); ctx.globalAlpha = 0.9;
+    for (const x of selList()) if (isVisible(x)) drawEntity(ctx, x, g, HILITE);
+    ctx.restore();
+  }
+  if (e && e.type === 'wire' && e.co && st.tool === 'select') {   // 動かした回路番号：元の位置から点線（画面だけ）
+    const C = circSpot(e);
+    if (C) { ctx.save(); ctx.strokeStyle = HILITE; ctx.lineWidth = 1 / view.z; ctx.setLineDash([3 / view.z, 3 / view.z]); ctx.beginPath(); ctx.moveTo(C.bx, C.by); ctx.lineTo(C.x, C.y); ctx.stroke(); ctx.restore(); }
+  }
+  if (st.drag && st.drag.type === 'box') {   // 範囲選択の四角
+    const a = st.drag.a, b = st.drag.b;
+    ctx.save(); ctx.strokeStyle = '#0b57d0'; ctx.fillStyle = 'rgba(11,87,208,.08)'; ctx.lineWidth = 1 / view.z; ctx.setLineDash([5 / view.z, 3 / view.z]);
+    ctx.beginPath(); ctx.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y)); ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
   if (st.tool === 'erase' && !e && st.mouseIn) {
     const h = hitTest(st.raw, 8 / view.z);
     if (h) { ctx.save(); ctx.globalAlpha = 0.6; drawEntity(ctx, h, g, '#d32f2f'); ctx.restore(); }
@@ -1435,7 +1587,7 @@ function setTool(t, kind) {
     const keepLock = wasSym && d.wall ? st.place.lockId : null;   // 同じ壁に続けて別の記号を付けられる
     Object.assign(st.place, { kind, rotUser: 0, rot: 0, flip: false, label: d.label || '', w: d.w || 0, lockId: keepLock, hover: null, t1: null, span: null, count: 1 });
   } else st.place.lockId = null;
-  if (t !== 'select') st.sel = null;
+  if (t !== 'select') selectOnly(null);
   showTab('props');
   updateToolUI(); refreshProps(); updateCursor(); updateStatus(); render();
 }
@@ -1522,6 +1674,7 @@ function wireDefaults() {
   const e = { type: 'wire', wtype: st.wireType, count: st.wireCount, r: st.wireR };
   if (st.wireCable) { e.cable = st.wireCable; if (st.wireSize) e.csize = st.wireSize; }
   if (st.wireMark) { e.mark = true; if (st.wireMarkDir === 'horiz') e.markDir = 'horiz'; }
+  if (st.wireCirc) { e.circ = st.wireCirc; if (st.wireVolt === '200') e.volt = '200'; }
   return e;
 }
 // 点 p が中心にある記号（器具セットは中の各器具の中心）
@@ -1561,7 +1714,7 @@ function finishOrCancel() {
   else if (st.tool === 'sym' && st.place.t1 != null) { st.place.t1 = null; updateCursor(); }
   else if (st.tool === 'sym' && st.place.lockId != null) { st.place.lockId = null; refreshProps(); updateCursor(); }
   else if (st.tool !== 'select') { setTool('select'); return; }
-  else { st.sel = null; refreshProps(); }
+  else { selectOnly(null); refreshProps(); }
   st.input = '';
   updateStatus(); render();
 }
@@ -1571,7 +1724,7 @@ function escape() {
   else if (st.tool === 'sym' && st.place.t1 != null) { st.place.t1 = null; updateCursor(); }
   else if (st.tool === 'sym' && st.place.lockId != null) { st.place.lockId = null; refreshProps(); updateCursor(); }
   else if (st.tool !== 'select') { setTool('select'); return; }
-  else { st.sel = null; refreshProps(); }
+  else { selectOnly(null); refreshProps(); }
   updateStatus(); render();
 }
 function applyInput() {
@@ -1584,6 +1737,15 @@ function applyInput() {
   toolClick({ x: b.x + dir.x * len, y: b.y + dir.y * len });
 }
 function deleteSel() {
+  if (st.sels.length > 1) {   // まとめて削除（ロックしたレイヤーのものは残す）
+    const del = new Set(selList().filter(isEditable));
+    if (!del.size) return;
+    pushUndo();
+    doc.entities = doc.entities.filter(x => !del.has(x));
+    selectOnly(null);
+    changed();
+    return;
+  }
   const e = selEnt();
   if (!e || !isEditable(e)) return;
   if (e.type === 'wire' && st.vsel != null && e.pts.length > 2 && st.vsel > 0 && st.vsel < e.pts.length - 1) {
@@ -1593,7 +1755,7 @@ function deleteSel() {
   }
   pushUndo();
   doc.entities = doc.entities.filter(x => x !== e);
-  st.sel = null;
+  selectOnly(null);
   changed();
 }
 function rotateOrFlip(kind) {
@@ -1602,11 +1764,43 @@ function rotateOrFlip(kind) {
     else st.place.flip = !st.place.flip;
     updateCursor(); render(); return;
   }
+  if (st.sels.length > 1) { if (kind === 'rot') rotateGroup(selList().filter(isEditable)); return; }
   const e = selEnt();
   if (!e || !isEditable(e) || (e.type !== 'sym' && e.type !== 'text')) return;
   pushUndo();
   if (kind === 'rot') e.rot = normDeg((e.rot || 0) + 90);
   else if (e.type === 'sym') e.flip = !e.flip;
+  changed();
+}
+
+// まとめて 90°回す。中心は全体の外形の中央（グリッドに合わせ、グリッド上の点がグリッドに乗ったままになるように）
+function rotateGroup(list) {
+  const boxes = list.map(entBox).filter(Boolean);
+  if (!boxes.length) return;
+  const c = gridRound({ x: (Math.min(...boxes.map(b => b.x0)) + Math.max(...boxes.map(b => b.x1))) / 2,
+    y: (Math.min(...boxes.map(b => b.y0)) + Math.max(...boxes.map(b => b.y1))) / 2 });
+  const R = (x, y) => ({ x: c.x - (y - c.y), y: c.y + (x - c.x) });   // 画面で時計回りに 90°
+  const V = o => (o ? { x: -o.y, y: o.x } : o);   // 画面の向きのずれ（傍記・表記など）も回す
+  pushUndo();
+  for (const e of list) {
+    switch (e.type) {
+      case 'line': case 'wall': case 'dim': {
+        const a = R(e.x1, e.y1), b = R(e.x2, e.y2);
+        e.x1 = a.x; e.y1 = a.y; e.x2 = b.x; e.y2 = b.y; break;
+      }
+      case 'wire':
+        e.pts = e.pts.map(p => R(p.x, p.y));
+        if (e.mo) e.mo = V(e.mo);
+        if (e.co) e.co = V(e.co);
+        break;
+      default: {
+        const q = R(e.x, e.y);
+        e.x = q.x; e.y = q.y; e.rot = normDeg((e.rot || 0) + 90);
+        if (e.lo) e.lo = V(e.lo);
+        for (const it of e.items || []) if (it.lo) it.lo = V(it.lo);
+      }
+    }
+  }
   changed();
 }
 
@@ -1649,7 +1843,14 @@ window.addEventListener('mouseup', ev => {
     return;
   }
   if (st.pan) { st.pan = null; cv.classList.remove('panning'); return; }
-  if (st.drag) { const moved = st.drag.moved; st.drag = null; if (moved) changed(); updateCursor(); render(); }
+  if (st.drag) {
+    const d = st.drag;
+    st.drag = null;
+    if (d.type === 'box') finishBox(d);
+    else if (d.collapse != null && !d.moved) selectOnly(d.collapse);   // 複数選択の 1 つをクリックしただけ → それだけを選ぶ
+    if (d.moved) changed(); else refreshProps();
+    updateCursor(); updateStatus(); render();
+  }
 });
 cv.addEventListener('dblclick', () => {
   if (st.tool === 'wire') { finishWire(); return; }
@@ -1684,32 +1885,52 @@ cv.addEventListener('wheel', ev => {
 
 function selectPress(screen) {
   const tol = 8 / view.z, cur = selEnt();
+  if (st.shift) {   // Shift：クリックで選択に足す・外す、何もない所のドラッグで範囲選択
+    const h = hitTest(st.raw, tol);
+    if (h) {
+      const ids = st.sels.includes(h.id) ? st.sels.filter(id => id !== h.id) : [...st.sels, h.id];
+      selectMany(ids);
+      showTab('props');
+    } else st.drag = { type: 'box', a: { ...st.raw }, b: { ...st.raw }, sx: screen.x, sy: screen.y };
+    refreshProps(); render(); return;
+  }
   if (cur && isEditable(cur)) {
     const vi = vertexHit(cur, st.raw, tol);
     if (vi != null) { st.vsel = vi; st.drag = { type: 'vertex', id: cur.id, vi, before: JSON.stringify(doc), moved: false }; render(); return; }
   }
   const lh = labelHit(st.raw, 2 / view.z);
   if (lh) {   // 傍記をつかんだら、傍記だけを動かす
-    st.sel = lh.e.id; st.vsel = null; showTab('props');
+    selectOnly(lh.e.id); showTab('props');
     st.drag = { type: 'label', id: lh.e.id, ref: lh.L.ref, start: { ...st.raw }, orig: { ...(lh.L.ref.lo || { x: 0, y: 0 }) }, before: JSON.stringify(doc), moved: false };
     refreshProps(); render(); return;
   }
   const mh = markHit(st.raw, 2 / view.z);
   if (mh) {   // 電線の表記をつかんだら、表記だけを動かす
-    st.sel = mh.e.id; st.vsel = null; showTab('props');
+    selectOnly(mh.e.id); showTab('props');
     st.drag = { type: 'label', key: 'mo', id: mh.e.id, ref: mh.e, start: { ...st.raw }, orig: { ...(mh.e.mo || { x: 0, y: 0 }) }, before: JSON.stringify(doc), moved: false };
+    refreshProps(); render(); return;
+  }
+  const ch = circHit(st.raw, 1 / view.z);
+  if (ch) {   // 回路番号をつかんだら、回路番号だけを動かす
+    selectOnly(ch.e.id); showTab('props');
+    st.drag = { type: 'label', key: 'co', id: ch.e.id, ref: ch.e, start: { ...st.raw }, orig: { ...(ch.e.co || { x: 0, y: 0 }) }, before: JSON.stringify(doc), moved: false };
     refreshProps(); render(); return;
   }
   const th = tickHit(st.raw, Math.max(4 / view.z, 0.3 * doc.scale));
   if (th) {   // 条数の斜線をつかんだら、配線に沿って斜線だけを動かす
-    st.sel = th.e.id; st.vsel = null; showTab('props');
+    selectOnly(th.e.id); showTab('props');
     st.drag = { type: 'tick', id: th.e.id, s0: th.G.s, g0: polyProject(visPts(th.e), st.raw), before: JSON.stringify(doc), moved: false };
     refreshProps(); render(); return;
   }
   const h = hitTest(st.raw, tol);
-  st.sel = h ? h.id : null;
+  if (h && st.sels.length > 1 && st.sels.includes(h.id)) {   // 選んでいるものをまとめて動かす
+    const s = snapAt(st.raw, { exclude: h.id });
+    const group = selList().filter(isEditable).map(x => ({ id: x.id, orig: clone(x) }));
+    st.drag = { type: 'move', id: h.id, group, collapse: h.id, start: { x: s.x, y: s.y }, before: JSON.stringify(doc), moved: false };
+    showTab('props'); render(); return;
+  }
+  selectOnly(h ? h.id : null);
   if (h) showTab('props');
-  st.vsel = null;
   if (h && h.type === 'text') {   // 文字：つかんだ所にいちばん近い角か中心を、吸着点に合わせて動かす
     let ref = null;
     for (const k of ['tl', 'tr', 'bl', 'br', 'mc']) { const q = textPt(h, k); if (!ref || dist(q, st.raw) < dist(ref, st.raw)) ref = q; }
@@ -1720,15 +1941,51 @@ function selectPress(screen) {
   } else startPan(screen);   // 何もない所をドラッグ → 画面移動
   refreshProps(); render();
 }
+// 図形の外形（実寸の四角）。範囲選択で、四角にすっぽり入るかを見る
+function entBox(e) {
+  let P = [];
+  const S = doc.scale;
+  switch (e.type) {
+    case 'wall': P = wallPoly(e, allWalls()) || keyPts(e); break;
+    case 'line': P = keyPts(e); break;
+    case 'dim': { const G = dimGeom(e); P = G ? [G.a, G.b, G.q1, G.q2] : keyPts(e); break; }
+    case 'wire': P = visPts(e); break;
+    case 'text': P = ['tl', 'tr', 'bl', 'br'].map(k => textPt(e, k)); break;
+    case 'sym': {
+      const d = SYM[e.kind];
+      if (!d) break;
+      const r = rad(e.rot || 0), cs = Math.cos(r), sn = Math.sin(r), f = e.flip ? -1 : 1;
+      const W = (x, y) => ({ x: e.x + (x * f) * cs - y * sn, y: e.y + (x * f) * sn + y * cs });
+      if (e.kind === 'set') { const b = setBox(e), m = symK(d, e) * S; P = [W(b.x0 * m, b.y0 * m), W(b.x1 * m, b.y0 * m), W(b.x0 * m, b.y1 * m), W(b.x1 * m, b.y1 * m)]; }
+      else if (d.unit === 'paper') { const R = (d.hit || 2) * symK(d, e) * S; P = [{ x: e.x - R, y: e.y - R }, { x: e.x + R, y: e.y + R }]; }
+      else { const b = symExtents(e); P = [W(b.x0, b.y0), W(b.x1, b.y0), W(b.x0, b.y1), W(b.x1, b.y1)]; }
+      break;
+    }
+  }
+  if (!P.length) return null;
+  return { x0: Math.min(...P.map(q => q.x)), y0: Math.min(...P.map(q => q.y)), x1: Math.max(...P.map(q => q.x)), y1: Math.max(...P.map(q => q.y)) };
+}
+// 範囲選択の確定：四角にすっぽり入った図形を選択に足す
+function finishBox(d) {
+  if (Math.hypot(st.mouse.x - d.sx, st.mouse.y - d.sy) < 4) return;   // ほとんど動かしていない
+  const x0 = Math.min(d.a.x, d.b.x), x1 = Math.max(d.a.x, d.b.x), y0 = Math.min(d.a.y, d.b.y), y1 = Math.max(d.a.y, d.b.y);
+  const hit = doc.entities.filter(e => {
+    if (!isEditable(e)) return false;
+    const b = entBox(e);
+    return b && b.x0 >= x0 && b.x1 <= x1 && b.y0 >= y0 && b.y1 <= y1;
+  }).map(e => e.id);
+  selectMany([...st.sels, ...hit]);
+  if (st.sels.length) showTab('props');
+}
 function erasePress() {
   const h = hitTest(st.raw, 8 / view.z);
   if (!h) return;
-  st.sel = h.id; renderNow();
+  selectOnly(h.id); renderNow();
   setTimeout(() => {   // 赤く表示してから確認する
     if (confirm(`この${entName(h)}を削除しますか？`)) {
       pushUndo(); doc.entities = doc.entities.filter(x => x !== h); changed();
     }
-    st.sel = null; render();
+    selectOnly(null); render();
   }, 30);
 }
 function entName(e) {
@@ -1743,6 +2000,14 @@ function markMoved(d) {
 }
 function dragMove() {
   const d = st.drag, e = d.id != null ? byId(d.id) : null;
+  if (d.type === 'box') { d.b = { ...st.raw }; return; }
+  if (d.type === 'move' && d.group) {   // まとめて移動（壁への吸着はしない）
+    const dx = st.cur.x - d.start.x, dy = st.cur.y - d.start.y;
+    if (!d.moved && !dx && !dy) return;
+    markMoved(d);
+    for (const it of d.group) { const x = byId(it.id); if (x) translateFrom(x, it.orig, dx, dy); }
+    return;
+  }
   if (d.type === 'move' && e) {
     const def = e.type === 'sym' && SYM[e.kind];
     if (def && def.wall && !st.ctrl) {   // 壁付きの記号は壁に沿って動かす
@@ -1819,7 +2084,7 @@ window.addEventListener('keydown', ev => {
   }
   if (k === 'Backspace' && st.input) { st.input = st.input.slice(0, -1); updateStatus(); render(); ev.preventDefault(); return; }
   if (k === 'Enter') { if (st.input) applyInput(); else finishOrCancel(); ev.preventDefault(); return; }
-  if (k === 'Escape') { escape(); return; }
+  if (k === 'Escape') { const dc = document.querySelector('.dlg button:last-child'); if (dc) dc.click(); else escape(); return; }
   if (k === 'Backspace' && st.tool === 'wire' && st.pts.length) {   // 描いている配線を1つ戻す
     if (st.pts.length > 1) st.pts.pop(); else if (st.wireEnd) st.wireEnd = null; else st.pts = [];
     updateCursor(); updateStatus(); render(); ev.preventDefault(); return;
@@ -1854,6 +2119,8 @@ function updateToolUI() {
   $('#orthoBtn').classList.toggle('on', st.ortho);
 }
 function hintFor() {
+  if (st.drag && st.drag.type === 'move') return HINTS.moving;
+  if (st.drag && st.drag.type === 'box') return HINTS.boxing;
   if (st.tool === 'wire' && st.wireMode === 'ends') return !st.pts.length ? HINTS.wireA : !st.wireEnd ? HINTS.wireB : st.wireOmit ? HINTS.wireOmit : HINTS.wireBend;
   if (st.tool !== 'sym') return HINTS[st.tool] || '';
   const d = SYM[st.place.kind];
@@ -2124,6 +2391,11 @@ function toolProps(box, title) {
       for (const [k, v] of Object.entries(o)) st[SK[k]] = v === undefined ? (k === 'markDir' ? 'along' : k === 'mark' ? false : '') : v;
       refreshProps(); render();
     });
+    circRows(box, k => (k === 'circ' ? st.wireCirc : st.wireVolt), o => {
+      if ('circ' in o) st.wireCirc = o.circ || '';
+      if ('volt' in o) st.wireVolt = o.volt || '100';
+      refreshProps(); render();
+    });
     box.append(row('角の丸み', numBox(st.wireR, v => { st.wireR = Math.max(0, v); render(); }, { min: 0, step: 1, title: '用紙上の半径 mm' })));
     if (st.wireMode === 'ends') {
       box.append(row('配線省略', el('input', { type: 'checkbox', checked: st.wireOmit, onchange: ev => { st.wireOmit = ev.target.checked; refreshProps(); updateStatus(); render(); } })));
@@ -2137,8 +2409,8 @@ function toolProps(box, title) {
   }
   box.append(el('hr', { class: 'sep' }));
   box.append(row('色', colorDrop(st.color, v => { st.color = v; refreshProps(); }, '描く先')));
-  const layers = { '': '自動' };
-  for (const L of doc.layers) layers[L.id] = L.name;
+  const layers = Object.assign({ '': '自動' }, leafOptions());
+  if (st.drawLayer && !layers[st.drawLayer]) st.drawLayer = '';
   box.append(row('描く先', selectBox(layers, st.drawLayer, v => { st.drawLayer = v; })));
 }
 function refreshProps() {
@@ -2175,6 +2447,7 @@ function refreshProps() {
     box.append(el('div', { class: 'empty' }, 'R:90°回転　F:反転　Ctrl押下中:スナップ無効'));
     return;
   }
+  if (st.sels.length > 1) { multiProps(box, title, selList()); return; }
   const e = selEnt();
   title.textContent = 'プロパティ';
   if (!e) { box.append(el('div', { class: 'empty' }, '図形を選択すると、ここで編集できます')); return; }
@@ -2215,6 +2488,14 @@ function refreshProps() {
         el('span', { class: 'muted', style: 'flex:1;align-self:center;color:var(--muted)' }, moved ? '動かしてあります' : '標準'),
         el('button', { type: 'button', disabled: !moved, title: hint, onclick: ev => { ev.preventDefault(); pushUndo(); fn(); changed(); } }, '元に戻す'))));
       if (e.mark && e.cable) resetRow('表記の位置', !!e.mo, '表記を斜線のそばの標準の位置へ戻す', () => { delete e.mo; });
+      circRows(box, k => e[k], o => {
+        pushUndo();
+        for (const [k, v] of Object.entries(o)) { if (v === undefined) delete e[k]; else e[k] = v; }
+        if (!e.circ) { delete e.volt; delete e.co; }
+        st.wireCirc = e.circ || ''; st.wireVolt = e.volt || '100';   // 続けて引く配線に引き継ぐ
+        changed();
+      });
+      if (e.circ) resetRow('回路番号の位置', !!e.co, '回路番号を標準の位置へ戻す', () => { delete e.co; });
       if ((e.count || 2) >= 3) {
         resetRow('斜線の位置', e.tick != null, '斜線をいちばん長い区間の中央（自動）へ戻す', () => { delete e.tick; });
         box.append(el('div', { class: 'empty' }, '条数の斜線はドラッグで配線に沿って動かせます'));
@@ -2315,7 +2596,83 @@ function refreshProps() {
     }
   }
   box.append(colorRow(e, set));
+  layerRows(box, [e]);
   if (locked) box.querySelectorAll('input,select,textarea,button').forEach(n => { n.disabled = true; });
+}
+// 回路番号の欄（描く設定とプロパティで共用）。get('circ'|'volt') / put({ circ, volt })
+function circRows(box, get, put) {
+  const c = get('circ') || '';
+  box.append(row('回路', textBox(c, v => put({ circ: v.trim() || undefined }), { placeholder: '例：1、A（空欄で書かない）', title: '数字でも英字でも。空欄なら書きません' })));
+  box.append(row('電圧', selectBox(VOLTS, String(get('volt') || '100'), v => put({ volt: v === '200' ? '200' : undefined }))));
+  if (c && !doc.showCirc) box.append(el('div', { class: 'empty' }, '図面設定で「回路番号」が「表示しない」になっています'));
+  else if (c) box.append(el('div', { class: 'empty' }, '配線のそばに 100V は○、200V は◎で囲んで書きます。番号をドラッグで番号だけ動かせます'));
+}
+// レイヤーの欄：今の所属（プルダウンで移す）と「同じレイヤーを選択」
+function layerRows(box, list) {
+  const ids = [...new Set(list.map(x => x.layer))];
+  const opts = leafOptions();
+  const one = ids.length === 1 ? ids[0] : '';
+  if (one && !opts[one]) opts[one] = layerById(one) ? layerPath(one) : '（なし）';
+  const sel = selectBox(ids.length === 1 ? opts : Object.assign({ '': '（いろいろ）' }, opts), one, v => {
+    if (!v) return;
+    const mv = list.filter(isEditable);
+    if (!mv.length) return;
+    pushUndo();
+    for (const x of mv) x.layer = v;
+    changed();
+  });
+  box.append(row('レイヤー', sel));
+  const same = el('button', { type: 'button', title: '同じレイヤーにある図形をすべて選択（表示されていて、ロックされていないもの）', onclick: ev => {
+    ev.preventDefault();
+    const pick = doc.entities.filter(x => ids.includes(x.layer) && isEditable(x)).map(x => x.id);
+    selectMany(pick); refreshProps(); render();
+    toast(`${pick.length} 個を選択しました`);
+  } }, '同じレイヤーを選択');
+  box.append(row('', same));
+}
+// 複数選択のプロパティ：全部に共通する欄だけ
+function multiProps(box, title, list) {
+  const types = [...new Set(list.map(x => x.type))];
+  const names = {};
+  for (const x of list) { const n = entName(x); names[n] = (names[n] || 0) + 1; }
+  title.textContent = `${list.length} 個を選択`;
+  box.append(el('div', { class: 'empty' }, Object.entries(names).map(([n, k]) => `${n} ${k}`).join('、')));
+  const ed = list.filter(isEditable);
+  // 全部に同じ値を入れる。v が undefined ならその項目を消す
+  const setAll = (key, v, fix) => { pushUndo(); for (const x of ed) { if (v === undefined) delete x[key]; else x[key] = v; if (fix) fix(x); } changed(); };
+  const common = key => { const v = list.map(x => x[key]); return v.every(y => y === v[0]) ? v[0] : null; };
+  const mixed = key => list.some(x => x[key] !== list[0][key]);
+  if (types.length === 1) {   // 同じ種類だけのとき、その種類の主な欄（値がばらばらなら空欄・「いろいろ」。入れると全部そろう）
+    const t = types[0];
+    if (t === 'wall') {
+      box.append(row('左の厚さ', numBox(common('tl'), v => setAll('tl', Math.max(0, v)), { step: 5, min: 0 })));
+      box.append(row('右の厚さ', numBox(common('tr'), v => setAll('tr', Math.max(0, v)), { step: 5, min: 0 })));
+    }
+    if (t === 'line') box.append(row('線種', selectBox(Object.assign(mixed('style') ? { '': '（いろいろ）' } : {}, LINE_STYLES), mixed('style') ? '' : (list[0].style || 'thin'), v => v && setAll('style', v))));
+    if (t === 'wire') {
+      box.append(row('種類', selectBox(Object.assign(mixed('wtype') ? { '': '（いろいろ）' } : {}, WIRE_TYPES), mixed('wtype') ? '' : list[0].wtype, v => v && setAll('wtype', v))));
+      box.append(row('電線本数', numBox(mixed('count') ? null : (list[0].count || 2), v => setAll('count', Math.max(1, Math.round(v))), { min: 1, max: 9, step: 1 })));
+      const cv = common('circ'), vv = common('volt');
+      box.append(row('回路', textBox(cv ?? '', v => setAll('circ', v.trim() || undefined, x => { if (!x.circ) { delete x.volt; delete x.co; } }),
+        { placeholder: mixed('circ') ? '（いろいろ）' : '例：1、A（空欄で書かない）' })));
+      box.append(row('電圧', selectBox(Object.assign(mixed('volt') ? { '': '（いろいろ）' } : {}, VOLTS), mixed('volt') ? '' : String(vv || '100'),
+        v => v && setAll('volt', v === '200' ? '200' : undefined))));
+      box.append(row('角の丸み', numBox(mixed('r') ? null : (list[0].r ?? 4), v => setAll('r', Math.max(0, v)), { min: 0, step: 1 })));
+    }
+    if (t === 'text') box.append(row('大きさ', sizeBox(mixed('size') ? null : (list[0].size || 3), v => setAll('size', v))));
+    if (t === 'sym' || t === 'text') box.append(row('回転°', numBox(mixed('rot') ? null : Math.round(list[0].rot || 0), v => setAll('rot', normDeg(v)), { step: 90, title: 'それぞれをその場で回します' })));
+  }
+  const lid = [...new Set(list.map(x => x.layer))];
+  const cc = common('color');
+  box.append(row('色', colorDrop(cc || '', v => setAll('color', v || undefined), lid.length === 1 && layerById(lid[0]) ? layerById(lid[0]).name : '各レイヤー')));
+  if (mixed('color')) box.append(el('div', { class: 'empty' }, '（色がいろいろです。選ぶと全部そろいます）'));
+  layerRows(box, list);
+  box.append(el('hr', { class: 'sep' }));
+  const del = el('button', { type: 'button', onclick: ev => { ev.preventDefault(); deleteSel(); } }, '削除');
+  const rot = el('button', { type: 'button', title: '全体を 90°回す（R キーと同じ）', onclick: ev => { ev.preventDefault(); rotateGroup(ed); } }, '90°回転');
+  box.append(row('', el('div', { class: 'inline' }, rot, del)));
+  box.append(el('div', { class: 'empty' }, 'Shift＋クリックで選択に足す・外す、Shift＋何もない所のドラッグで四角く囲んで選択。選んだものの 1 つをドラッグするとまとめて動きます。Delete:削除 R:全体を回転'));
+  if (ed.length < list.length) box.append(el('div', { class: 'empty' }, `ロックしたレイヤーの ${list.length - ed.length} 個は変更されません`));
 }
 // 器具セットの中身の編集と、単体の器具をセットにする操作
 const devOptions = () => Object.fromEntries(Object.entries(SYM).filter(([k]) => isDevice(k)).map(([k, d]) => [k, d.name]));
@@ -2373,21 +2730,126 @@ function setProps(box, e) {
     v => { pushUndo(); if (v) e.box = +v; else delete e.box; changed(); refreshProps(); })));
   box.append(el('hr', { class: 'sep' }));
 }
+// レイヤー一覧：ツリー（上ほど手前に描かれる）。行を選んで、下のボタンで追加・名前の変更・削除
 function refreshLayers() {
   const box = $('#layers');
   box.textContent = '';
-  const n = doc.layers.length;
-  [...doc.layers].reverse().forEach(L => {   // 上ほど手前に描かれる
-    const i = doc.layers.indexOf(L);
-    const move = d => { const j = i + d; if (j < 0 || j >= n) return; pushUndo(); [doc.layers[i], doc.layers[j]] = [doc.layers[j], doc.layers[i]]; refreshLayers(); changed(); };
-    const up = el('button', { type: 'button', title: '手前へ', disabled: i === n - 1, onclick: () => move(1) }, '▲');
-    const down = el('button', { type: 'button', title: '奥へ', disabled: i === 0, onclick: () => move(-1) }, '▼');
-    const vis = el('input', { type: 'checkbox', checked: L.visible, title: '表示', onchange: ev => { L.visible = ev.target.checked; changed(); } });
-    const col = colorDrop(L.color || '#1a1a1a', v => { pushUndo(); L.color = v; changed(); refreshLayers(); });
-    const lock = el('button', { type: 'button', title: 'ロック（編集禁止）', onclick: () => { L.locked = !L.locked; refreshLayers(); changed(); } }, L.locked ? '🔒' : '🔓');
-    box.append(el('div', { class: 'layer' }, vis, col, el('span', { class: 'name' }, L.name), up, down, lock));
-  });
-  box.append(el('div', { class: 'empty' }, '上にあるレイヤーほど手前に描かれます'));
+  if (st.layerSel && !layerById(st.layerSel)) st.layerSel = null;
+  st.hl = st.hl.filter(id => layerById(id));
+  const cell = (n, t) => el('span', { class: 'ck', title: t }, n);
+  box.append(el('div', { class: 'layer head' }, cell('表示', '表示（親を隠すと子も隠れます）'), cell('強調', 'ハイライト：チェックしたレイヤーだけ普通に表示し、ほかは薄く残す（画面だけ）'),
+    el('span', { class: 'hcol' }, '色'), el('span', { class: 'name' }, '名前'), el('span', { class: 'ck' }, 'ロック')));
+  const walk = pid => {
+    [...kidsOf(pid)].reverse().forEach(L => {
+      const vis = el('input', { type: 'checkbox', checked: L.visible, title: '表示（親を隠すと子も隠れます）', onchange: ev => { L.visible = ev.target.checked; refreshLayers(); changed(); } });
+      const hl = el('input', { type: 'checkbox', class: 'hl', checked: st.hl.includes(L.id), title: 'ハイライト：チェックしたレイヤーだけ普通に表示し、ほかは薄く残す（画面だけ。印刷には影響しません）',
+        onchange: ev => { st.hl = ev.target.checked ? [...st.hl, L.id] : st.hl.filter(x => x !== L.id); refreshLayers(); render(); } });
+      const isChild = L.parent != null;
+      const col = colorDrop(L.color || (isChild ? '' : '#1a1a1a'), v => { pushUndo(); L.color = v; changed(); refreshLayers(); }, isChild ? '親の色' : null);
+      const lock = el('button', { type: 'button', title: 'ロック（編集禁止。親をロックすると子も）', onclick: () => { L.locked = !L.locked; refreshLayers(); changed(); } }, L.locked ? '🔒' : '🔓');
+      const n = doc.entities.filter(e => e.layer === L.id).length;
+      const name = el('span', { class: 'name', title: `${layerPath(L.id)}（クリックで選択、ダブルクリックで名前の変更）`, style: `padding-left:${layerDepth(L.id) * 12}px` },
+        (kidsOf(L.id).length ? '▾ ' : layerDepth(L.id) ? '└ ' : '') + L.name, n ? el('small', {}, ` ${n}`) : null);
+      name.addEventListener('click', () => { if (st.layerSel !== L.id) { st.layerSel = L.id; refreshLayers(); } });
+      name.addEventListener('dblclick', () => renameLayer(L.id));
+      const cls = ['layer', st.layerSel === L.id ? 'on' : '', !layerShown(L.id) ? 'off' : '', layerLocked(L.id) && !L.locked ? 'plock' : ''].filter(Boolean).join(' ');
+      box.append(el('div', { class: cls }, el('span', { class: 'ck' }, vis), el('span', { class: 'ck' }, hl), col, name, el('span', { class: 'ck' }, lock)));
+      walk(L.id);
+    });
+  };
+  walk(null);
+  const S = st.layerSel && layerById(st.layerSel);
+  const isDef = S && DEFAULT_LAYERS.some(D => D.id === S.id);
+  const sibs = S ? kidsOf(S.parent ?? null) : [], si = S ? sibs.indexOf(S) : -1;
+  const move = d => {   // 兄弟の中で手前・奥へ（配列の中で、となりの兄弟と場所を入れ替える）
+    const o = sibs[si + d];
+    if (!o) return;
+    pushUndo();
+    const a = doc.layers.indexOf(S), b = doc.layers.indexOf(o);
+    [doc.layers[a], doc.layers[b]] = [doc.layers[b], doc.layers[a]];
+    refreshLayers(); changed();
+  };
+  box.append(el('div', { class: 'layerbtns' },
+    el('button', { type: 'button', title: '新しいレイヤーを（親として）いちばん手前に追加', onclick: () => addLayer(null) }, '＋ レイヤー'),
+    el('button', { type: 'button', disabled: !S, title: S ? `「${S.name}」の中に子レイヤーを追加` : 'レイヤーを選んでください', onclick: () => addLayer(S.id) }, '＋ 子レイヤー'),
+    el('button', { type: 'button', disabled: !S || si >= sibs.length - 1, title: '手前へ（同じ親の中で）', onclick: () => move(1) }, '▲'),
+    el('button', { type: 'button', disabled: !S || si <= 0, title: '奥へ（同じ親の中で）', onclick: () => move(-1) }, '▼'),
+    el('button', { type: 'button', disabled: !S, onclick: () => renameLayer(S.id) }, '名前の変更'),
+    el('button', { type: 'button', disabled: !S || isDef, title: isDef ? '初期の 5 つのレイヤーは削除できません（名前は変えられます）' : '', onclick: () => deleteLayer(S.id) }, '削除')));
+  if (!S) box.append(el('div', { class: 'empty' }, '名前をクリックしてレイヤーを選ぶと、子レイヤーの追加・並べ替え・名前の変更・削除ができます'));
+  if (st.hl.length) box.append(el('div', { class: 'layerbtns' }, el('button', { type: 'button', onclick: () => { st.hl = []; refreshLayers(); render(); } }, 'ハイライトを解除')));
+  box.append(el('div', { class: 'empty' }, '上にあるレイヤーほど手前に描かれます。親を隠す・ロックすると子にも効き、子の色が「親の色」なら親の色で描きます。名前の右の数字は置いてある図形の数です'));
+}
+// 色の一覧のうち、まだどのレイヤーにも使っていない色
+function unusedColor() {
+  const used = new Set(doc.layers.map(L => (COLOR_ALIAS[(L.color || '').toLowerCase()] || (L.color || '').toLowerCase())));
+  const free = PALETTE.map(([v]) => v).filter(v => !used.has(v));
+  return free[0] || PALETTE[doc.layers.length % PALETTE.length][0];
+}
+function addLayer(parentId) {
+  const P = parentId != null ? layerById(parentId) : null;
+  const def = P ? `${P.name}${kidsOf(P.id).length + 1}` : `レイヤー${doc.layers.length + 1}`;
+  const name = prompt(P ? `「${P.name}」の中に作る子レイヤーの名前` : '新しいレイヤーの名前', def);
+  if (name == null || !name.trim()) return;
+  pushUndo();
+  const L = { id: 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name.trim(), visible: true, locked: false, color: unusedColor() };
+  let moved = 0;
+  if (P) {
+    L.parent = P.id;
+    if (!kidsOf(P.id).length) {   // 子のなかった親：親にあったものを全部この子へ移す
+      for (const e of doc.entities) if (e.layer === P.id) { e.layer = L.id; moved++; }
+      if (st.drawLayer === P.id) st.drawLayer = L.id;
+    }
+    const sub = subtreeIds(P.id);   // 親の子孫のいちばん後ろ（兄弟の中でいちばん手前）に入れる
+    const at = Math.max(...sub.map(id => doc.layers.findIndex(x => x.id === id)));
+    doc.layers.splice(at + 1, 0, L);
+  } else doc.layers.push(L);
+  st.layerSel = L.id;
+  refreshLayers(); changed();
+  if (moved) toast(`「${P.name}」にあった ${moved} 個を「${L.name}」へ移しました`);
+}
+function renameLayer(id) {
+  const L = layerById(id);
+  if (!L) return;
+  const name = prompt('レイヤーの名前', L.name);
+  if (name == null || !name.trim() || name.trim() === L.name) return;
+  pushUndo(); L.name = name.trim();
+  refreshLayers(); changed();
+}
+// 削除：子レイヤーごと消す。中身があれば、中身を目立たせて確認（他のレイヤーへ移設／削除／キャンセル）
+function deleteLayer(id) {
+  const L = layerById(id);
+  if (!L || DEFAULT_LAYERS.some(D => D.id === id)) return;
+  const sub = subtreeIds(id);
+  const ents = doc.entities.filter(e => sub.includes(e.layer));
+  const what = sub.length > 1 ? `レイヤー「${L.name}」と子レイヤー ${sub.length - 1} つ` : `レイヤー「${L.name}」`;
+  const remove = moveTo => {
+    pushUndo();
+    if (moveTo) for (const e of ents) e.layer = moveTo;
+    else doc.entities = doc.entities.filter(e => !sub.includes(e.layer));
+    doc.layers = doc.layers.filter(x => !sub.includes(x.id));
+    if (sub.includes(st.drawLayer)) st.drawLayer = '';
+    selectMany(st.sels.filter(i => byId(i)));
+    st.layerSel = null;
+    refreshLayers(); changed();
+  };
+  if (!ents.length) { if (confirm(`${what}を削除しますか？`)) remove(null); return; }
+  st.layerPreview = sub; render();
+  const opts = leafOptions(sub);
+  const root = layerChain(id).pop().id, keys = Object.keys(opts);   // 初めは同じ親（いちばん上の親）の中のレイヤー
+  const first = keys.find(k => k !== root && underLayer(k, root)) || keys.find(k => k === root) || keys.find(k => !layerLocked(k)) || keys[0];
+  const target = selectBox(opts, first, () => {});
+  const close = () => { st.layerPreview = null; dlg.remove(); render(); };
+  const dlg = el('div', { class: 'dlg', role: 'dialog' },
+    el('div', { class: 'dlg-msg' }, `${what}に、これらが配置されています（${ents.length} 個。赤く表示しています）`),
+    el('div', { class: 'inline' }, target,
+      el('button', { type: 'button', class: 'primary', onclick: () => { const v = target.value; close(); remove(v); toast(`${ents.length} 個を「${layerPath(v)}」へ移しました`); } }, '他のレイヤーに移設')),
+    el('div', { class: 'inline' },
+      el('button', { type: 'button', class: 'danger', onclick: () => { close(); remove(null); toast(`${ents.length} 個を削除しました`); } }, '削除（中身ごと）'),
+      el('button', { type: 'button', onclick: close }, 'キャンセル')));
+  dlg.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.stopPropagation(); close(); } });
+  document.body.append(dlg);
+  target.focus();
 }
 function refreshSettings() {
   $('#setTitle').value = doc.meta.title || '';
@@ -2401,6 +2863,7 @@ function refreshSettings() {
   $('#setDevSize').value = String(doc.devSize || 1);
   $('#setFixSize').value = String(doc.fixSize || 1);
   $('#setPrintColor').value = doc.printColor ? '1' : '0';
+  $('#setCirc').value = doc.showCirc === false ? '0' : '1';
   $('#setDate').value = doc.meta.date || '';
   $('#setAuthor').value = doc.meta.author || '';
 }
@@ -2416,11 +2879,12 @@ function bindSettings() {
   on('#setDevSize', v => { const old = { devSize: doc.devSize, fixSize: doc.fixSize }; doc.devSize = +v; refitSyms(doc, old); });
   on('#setFixSize', v => { const old = { devSize: doc.devSize, fixSize: doc.fixSize }; doc.fixSize = +v; refitSyms(doc, old); });
   on('#setPrintColor', v => { doc.printColor = v === '1'; });
+  on('#setCirc', v => { doc.showCirc = v === '1'; });
   on('#setDate', v => { doc.meta.date = v; });
   on('#setAuthor', v => { doc.meta.author = v; });
 }
 function afterDocLoad(doFit) {
-  if (st.sel != null && !selEnt()) st.sel = null;
+  selectMany(st.sels.filter(id => byId(id)));
   if (st.place.lockId != null && !byId(st.place.lockId)) st.place.lockId = null;
   refreshSettings(); refreshLayers(); refreshProps(); scheduleAutosave();
   if (doFit) fit(); else render();
@@ -2537,7 +3001,7 @@ function loadText(t) {
     if (!d || d.app !== 'MyCAD') throw new Error('MyCAD の図面ファイルではありません');
     pushUndo();
     doc = normalize(d);
-    st.sel = null;
+    selectOnly(null);
     afterDocLoad(true);
     toast('読み込みました');
     return true;
@@ -2549,7 +3013,7 @@ function loadText(t) {
 function newDrawing() {
   if (doc.entities.length && !confirm('今の図面を閉じて新しい図面を作りますか？\n（保存していない変更は「元に戻す」で戻せます）')) return;
   pushUndo();
-  doc = newDoc(); fileHandle = null; st.sel = null;
+  doc = newDoc(); fileHandle = null; selectOnly(null);
   afterDocLoad(true);
 }
 function renderPaper(dpi) {
@@ -2609,7 +3073,7 @@ function init() {
 // 動作確認・拡張用
 window.MyCAD = {
   get doc() { return doc; }, set doc(d) { doc = normalize(d); afterDocLoad(true); },
-  view, st, render: renderNow, renderPaper, fit, setTool, labelSpots,
+  view, st, render: renderNow, renderPaper, fit, setTool, labelSpots, circSpot, refreshLayers, refreshProps, selectMany,
 };
 init();
 })();

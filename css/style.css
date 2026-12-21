@@ -124,3 +124,27 @@ table.tally td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .anchorgrid button::after { content: ''; position: absolute; left: 6px; top: 6px; width: 4px; height: 4px; border-radius: 50%; background: #999; }
 .anchorgrid button.on { border-color: #0b57d0; background: #e8f0fe; }
 .anchorgrid button.on::after { background: #0b57d0; left: 5px; top: 5px; width: 6px; height: 6px; }
+/* レイヤーのツリー（v0.17） */
+#layers .layer { gap: 4px; padding: 2px 3px; border-radius: 4px; }
+#layers .layer .ck { width: 26px; flex: none; display: flex; justify-content: center; }
+#layers .layer .ck button { padding: 0 3px; }
+#layers .layer .cdrop { width: 78px; }
+#layers .layer .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; font-size: 13px; }
+#layers .layer .name small { color: var(--muted); font-size: 10.5px; }
+#layers .layer.on { background: var(--accent-weak); }
+#layers .layer.off .name { color: var(--muted); text-decoration: line-through; }
+#layers .layer.plock .name { color: var(--muted); }
+#layers .layer input[type=checkbox] { margin: 0; }
+#layers .layer.head { font-size: 10px; color: var(--muted); padding-bottom: 0; }
+#layers .layer.head .ck { white-space: nowrap; letter-spacing: -.05em; }
+#layers .layer.head .hcol { width: 78px; flex: none; }
+.layerbtns { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0 6px; }
+.layerbtns button { font-size: 12px; padding: 3px 7px; }
+/* レイヤー削除の確認 */
+.dlg { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 50; background: #fff; border: 1px solid var(--line);
+  border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.22); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; width: 420px; max-width: 92vw; }
+.dlg .dlg-msg { font-size: 13px; }
+.dlg .inline { display: flex; gap: 6px; }
+.dlg .inline select { flex: 1; min-width: 0; }
+.dlg button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.dlg button.danger { color: #d32f2f; border-color: #e7b3b3; }
