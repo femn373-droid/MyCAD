@@ -47,10 +47,39 @@ const COLOR_ALIAS = { '#000000': '#1a1a1a', '#757575': '#8a8a8a', '#e8710a': '#e
 const DEFAULT_LAYERS = [
   { id: 'under', name: '下絵', visible: true, locked: true, color: '#8a8a8a' },
   { id: 'arch', name: '建物', visible: true, locked: false, color: '#1a1a1a' },
+  // 建物の子（色が空なら親の色）。並びは奥から：壁 → 柱 → 建具（建具の白抜きが壁の上に来るように）
+  { id: 'wall', name: '壁', parent: 'arch', visible: true, locked: false, color: '' },
+  { id: 'column', name: '柱', parent: 'arch', visible: true, locked: false, color: '' },
+  { id: 'opening', name: '建具', parent: 'arch', visible: true, locked: false, color: '' },
   { id: 'elec', name: '電気', visible: true, locked: false, color: '#0b57d0' },
+  // 電気の子。配線をいちばん奥に（記号が配線の上に来るように）。名前は記号の一覧の見出しに合わせる
+  { id: 'wire', name: '配線', parent: 'elec', visible: true, locked: false, color: '' },
+  { id: 'light', name: '照明器具', parent: 'elec', visible: true, locked: false, color: '' },
+  { id: 'device', name: '配線器具', parent: 'elec', visible: true, locked: false, color: '' },
+  { id: 'panel', name: '盤・計器', parent: 'elec', visible: true, locked: false, color: '' },
+  { id: 'safety', name: '防災・換気・空調', parent: 'elec', visible: true, locked: false, color: '' },
   { id: 'dim', name: '寸法', visible: true, locked: false, color: '#1b7f3a' },
   { id: 'note', name: '文字', visible: true, locked: false, color: '#1a1a1a' },
 ];
+// 記号の一覧の見出し → 初期の子レイヤー
+const GROUP_LAYER = { '配線器具': 'device', '照明': 'light', '盤・計器': 'panel', '防災・換気・空調': 'safety' };
+// 図形の種類で決まる初期の置き先（描く先が「自動」のとき、古い図面を開いたとき）。細い線などは建物のまま
+function autoLayer(e) {
+  switch (e.type) {
+    case 'wire': return 'wire';
+    case 'wall': return 'wall';
+    case 'line': return e.style === 'wall' ? 'wall' : 'arch';   // 旧形式の壁（太線）は壁へ
+    case 'dim': return 'dim';
+    case 'text': return 'note';
+    case 'sym': {
+      const d = SYM[e.kind];
+      if (!d) return null;
+      if (d.cat === 'arch') return d.column ? 'column' : 'opening';
+      return GROUP_LAYER[d.group] || 'elec';
+    }
+  }
+  return null;
+}
 const HILITE = '#ff6d00';
 const SNAP_NAMES = { end: '端点', center: '中心', int: '交点', face: '面', mid: '中点', near: '線上', grid: 'グリッド', ortho: '直交', angle: '15°刻み', angle2: '15°刻み・終点へ' };
 const HINTS = {
@@ -121,7 +150,7 @@ function newDoc() {
   return {
     app: 'MyCAD', version: 2,
     meta: { title: '', author: '', date: today() },
-    scale: 50, grid: 910, snapDiv: 2, showCenter: true, centerColor: '#2f7fd6', printColor: true, devSize: 0.7, fixSize: 0.7, showCirc: true,
+    scale: 50, grid: 910, snapDiv: 2, showCenter: true, centerColor: '#2f7fd6', printColor: true, devSize: 0.7, fixSize: 0.7, showCirc: true, layerV: 2,
     paper: { size: 'A3', landscape: true, x: 0, y: 0 },
     layers: clone(DEFAULT_LAYERS),
     entities: [], nextId: 1,
@@ -136,6 +165,15 @@ function normalize(d) {
   out.nextId = Math.max(out.nextId || 1, ...out.entities.map(e => (e.id || 0) + 1), 1);
   for (const e of out.entities) if (e.id == null) e.id = out.nextId++;   // 番号のない図形に番号を振る
   out.version = 2;
+  // 子レイヤーができる前の図面：電気・建物に置いてあるものを、種類ごとの子レイヤーへ振り分ける
+  if (!(d.layerV >= 2)) {
+    for (const e of out.entities) {
+      if (e.layer !== 'elec' && e.layer !== 'arch') continue;
+      const to = autoLayer(e);
+      if (to && to !== e.layer && out.layers.some(L => L.id === to && L.parent === e.layer)) e.layer = to;
+    }
+  }
+  out.layerV = 2;
   // 大きさを変える前の図面：壁付きの記号を新しい大きさの位置へ寄せ直す
   if (d.devSize == null || d.fixSize == null) refitSyms(out, { devSize: d.devSize ?? 1, fixSize: d.fixSize ?? 1 });
   return out;
@@ -241,15 +279,9 @@ const layerLocked = id => layerChain(id).some(L => L.locked);
 const layerColor = id => { for (const L of layerChain(id)) if (L.color) return L.color; return ''; };
 const isVisible = e => !layerById(e.layer) || layerShown(e.layer);
 const isEditable = e => !layerById(e.layer) || (layerShown(e.layer) && !layerLocked(e.layer));
-// 物を置けるのは子のないレイヤー。子があれば、その最初の子（さらに子があればその最初の子）へ
-function leafLayer(id) {
-  let L = layerById(id), n = 0;
-  while (L && n++ < 50) { const k = kidsOf(L.id); if (!k.length) return L.id; L = k[0]; }
-  return id;
-}
 // id がレイヤー root の下（root 自身を含む）にあるか
 const underLayer = (id, root) => layerChain(id).some(L => L.id === root);
-// 描く順（奥から手前）：親のすぐ後に子を、兄弟は配列の順に
+// 一覧の順：親のすぐ後に子を、兄弟は配列の順に
 function layerOrder() {
   const out = [], walk = pid => { for (const L of kidsOf(pid)) if (!out.includes(L)) { out.push(L); walk(L.id); } };
   walk(null);
@@ -258,14 +290,18 @@ function layerOrder() {
 }
 const layerDepth = id => layerChain(id).length - 1;
 const layerPath = id => layerChain(id).map(L => L.name).reverse().join(' / ');
-// 選べるレイヤー（子のないもの）の一覧 { id: 表示名 }
-function leafOptions(exclude) {
+// 選べるレイヤーの一覧 { id: 表示名 }（親にも置ける）
+function layerOptions(exclude) {
   const o = {}, ex = exclude || [];
-  for (const L of layerOrder()) {
-    if (ex.includes(L.id) || kidsOf(L.id).some(k => !ex.includes(k.id))) continue;
-    o[L.id] = layerPath(L.id);
-  }
+  for (const L of layerOrder()) if (!ex.includes(L.id)) o[L.id] = layerPath(L.id);
   return o;
+}
+// 描く順（奥から手前）：子を先に、親に直接置いたもの（建物の細い線など）はその子たちより手前に
+function drawOrder() {
+  const out = [], walk = pid => { for (const L of kidsOf(pid)) if (!out.includes(L)) { walk(L.id); out.push(L); } };
+  walk(null);
+  for (const L of doc.layers) if (!out.includes(L)) out.push(L);
+  return out;
 }
 const byId = id => doc.entities.find(e => e.id === id);
 // 選択：st.sels が選んでいる図形の id すべて。st.sel は最後に選んだ 1 つ（1 つだけ選んでいるときの編集・つまみ用）
@@ -303,8 +339,8 @@ function redo() {
 function changed() { scheduleAutosave(); refreshProps(); refreshTally(); render(); }
 function addEntity(e) {
   e.id = doc.nextId++;
-  if (st.drawLayer && layerById(st.drawLayer)) e.layer = st.drawLayer;
-  if (e.layer) e.layer = leafLayer(e.layer);   // 子のあるレイヤーなら、その最初の子へ
+  if (st.drawLayer && layerById(st.drawLayer)) e.layer = st.drawLayer;   // 描く先で選んだレイヤーが優先
+  else { const a = autoLayer(e); if (a && layerById(a)) e.layer = a; }   // 自動：種類ごとの初期レイヤーへ
   if (st.color && !e.color) e.color = st.color;
   doc.entities.push(e);
   return e;
@@ -798,7 +834,7 @@ function drawDoc(c, g) {
   const rank = e => e.type === 'line' ? (e.style === 'wall' ? 0 : 3)
     : ({ wire: 1, sym: 2, dim: 4, text: 5 }[e.type] ?? 6);
   const known = new Set(doc.layers.map(L => L.id));
-  const groups = layerOrder().map(L => [L, doc.entities.filter(e => e.layer === L.id)]);
+  const groups = drawOrder().map(L => [L, doc.entities.filter(e => e.layer === L.id)]);
   groups.unshift([null, doc.entities.filter(e => !known.has(e.layer))]);   // レイヤーのない図形（念のため）
   for (const [L, ents] of groups) {
     if (L && !layerShown(L.id)) continue;
@@ -2260,7 +2296,7 @@ function colorDrop(value, onChange, layerName) {
   const sw = el('span', { class: 'swatch' });
   const sel = el('select', {});
   const pick = el('input', { type: 'color', class: 'cpick', tabindex: '-1' });
-  if (layerName != null) sel.append(el('option', { value: '' }, `レイヤー色（${layerName}）`));
+  if (layerName != null) sel.append(el('option', { value: '' }, layerName === '親の色' ? '親の色' : `レイヤー色（${layerName}）`));
   for (const [v, n] of PALETTE) { const o = el('option', { value: v }, n); o.style.color = v; sel.append(o); }
   if (value && !PALETTE.some(([v]) => v === value)) { const o = el('option', { value }, 'その他 ' + value); o.style.color = value; sel.append(o); }
   sel.append(el('option', { value: '*' }, 'その他の色…'));
@@ -2409,7 +2445,7 @@ function toolProps(box, title) {
   }
   box.append(el('hr', { class: 'sep' }));
   box.append(row('色', colorDrop(st.color, v => { st.color = v; refreshProps(); }, '描く先')));
-  const layers = Object.assign({ '': '自動' }, leafOptions());
+  const layers = Object.assign({ '': '自動' }, layerOptions());
   if (st.drawLayer && !layers[st.drawLayer]) st.drawLayer = '';
   box.append(row('描く先', selectBox(layers, st.drawLayer, v => { st.drawLayer = v; })));
 }
@@ -2610,7 +2646,7 @@ function circRows(box, get, put) {
 // レイヤーの欄：今の所属（プルダウンで移す）と「同じレイヤーを選択」
 function layerRows(box, list) {
   const ids = [...new Set(list.map(x => x.layer))];
-  const opts = leafOptions();
+  const opts = layerOptions();
   const one = ids.length === 1 ? ids[0] : '';
   if (one && !opts[one]) opts[one] = layerById(one) ? layerPath(one) : '（なし）';
   const sel = selectBox(ids.length === 1 ? opts : Object.assign({ '': '（いろいろ）' }, opts), one, v => {
@@ -2778,7 +2814,7 @@ function refreshLayers() {
     el('button', { type: 'button', disabled: !S || isDef, title: isDef ? '初期の 5 つのレイヤーは削除できません（名前は変えられます）' : '', onclick: () => deleteLayer(S.id) }, '削除')));
   if (!S) box.append(el('div', { class: 'empty' }, '名前をクリックしてレイヤーを選ぶと、子レイヤーの追加・並べ替え・名前の変更・削除ができます'));
   if (st.hl.length) box.append(el('div', { class: 'layerbtns' }, el('button', { type: 'button', onclick: () => { st.hl = []; refreshLayers(); render(); } }, 'ハイライトを解除')));
-  box.append(el('div', { class: 'empty' }, '上にあるレイヤーほど手前に描かれます。親を隠す・ロックすると子にも効き、子の色が「親の色」なら親の色で描きます。名前の右の数字は置いてある図形の数です'));
+  box.append(el('div', { class: 'empty' }, '上にあるレイヤーほど手前に描かれます（親に直接置いたものは子より手前）。描く先が「自動」なら、配線は「配線」、記号は種類ごとのレイヤー、壁は「壁」へ入ります。初期のレイヤー（子も含む）は削除できません。親を隠す・ロックすると子にも効き、子の色が「親の色」なら親の色で描きます。名前の右の数字は置いてある図形の数です'));
 }
 // 色の一覧のうち、まだどのレイヤーにも使っていない色
 function unusedColor() {
@@ -2835,7 +2871,7 @@ function deleteLayer(id) {
   };
   if (!ents.length) { if (confirm(`${what}を削除しますか？`)) remove(null); return; }
   st.layerPreview = sub; render();
-  const opts = leafOptions(sub);
+  const opts = layerOptions(sub);
   const root = layerChain(id).pop().id, keys = Object.keys(opts);   // 初めは同じ親（いちばん上の親）の中のレイヤー
   const first = keys.find(k => k !== root && underLayer(k, root)) || keys.find(k => k === root) || keys.find(k => !layerLocked(k)) || keys[0];
   const target = selectBox(opts, first, () => {});
