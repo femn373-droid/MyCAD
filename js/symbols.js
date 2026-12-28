@@ -233,13 +233,33 @@ window.drawSymbolShape = function (c, e, g) {
     }
     case 'slide': {
       const w = e.w || 1640, d1 = e.d1 ?? 0.75 * P, d2 = e.d2 ?? 0.75 * P, pad = g.pad || 0;
+      const panes = e.panes || 2;
       const mid = (d2 - d1) / 2, h = Math.max(d1 + d2, 0.6 * P);
       c.fillStyle = bg; c.fillRect(-w / 2, -d1 - pad, w, d1 + d2 + pad * 2);
       c.lineWidth = Lw(0.18); c.beginPath(); seg(-w / 2, -d1, -w / 2, d2); seg(w / 2, -d1, w / 2, d2); c.stroke();
-      c.lineWidth = Lw(0.35); c.beginPath();
-      seg(-w / 2, mid - h * 0.15, w * 0.04, mid - h * 0.15);
-      seg(-w * 0.04, mid + h * 0.15, w / 2, mid + h * 0.15);
-      c.stroke();
+      c.lineWidth = Lw(0.35);
+      if (panes === 2) {
+        c.beginPath();
+        seg(-w / 2, mid - h * 0.15, w * 0.04, mid - h * 0.15);
+        seg(-w * 0.04, mid + h * 0.15, w / 2, mid + h * 0.15);
+        c.stroke();
+      } else if (panes === 3) {
+        const pw = w / 3, ov = pw * 0.06, sp = h * 0.15;
+        c.beginPath();
+        seg(-w / 2, mid - sp, -w / 2 + pw + ov, mid - sp);
+        seg(-w / 2 + pw - ov, mid, -w / 2 + pw * 2 + ov, mid);
+        seg(-w / 2 + pw * 2 - ov, mid + sp, w / 2, mid + sp);
+        c.stroke();
+      } else {
+        const pw = w / 4, ov = pw * 0.08, sp = h * 0.15;
+        c.beginPath();
+        seg(-w / 2, mid - sp, -w / 2 + pw + ov, mid - sp);
+        seg(-w / 2 + pw - ov, mid + sp, w * 0.04, mid + sp);
+        seg(-w * 0.04, mid + sp, w / 2 - pw + ov, mid + sp);
+        seg(w / 2 - pw - ov, mid - sp, w / 2, mid - sp);
+        c.stroke();
+        c.lineWidth = Lw(0.18); c.beginPath(); seg(0, mid + sp - h * 0.08, 0, mid + sp + h * 0.08); c.stroke();
+      }
       break;
     }
     case 'slideIn': {   // 一本引き：戸は壁厚の中。開く側（+x）の壁の中へ引き込む
@@ -265,16 +285,36 @@ window.drawSymbolShape = function (c, e, g) {
     }
     case 'window': {
       const w = e.w || 1640, d1 = e.d1 ?? 0.75 * P, d2 = e.d2 ?? 0.75 * P, pad = g.pad || 0;
+      const panes = e.panes || 2;
       const mid = (d2 - d1) / 2, h = Math.max(d1 + d2, 0.6 * P);
       c.fillStyle = bg; c.fillRect(-w / 2, -d1 - pad, w, d1 + d2 + pad * 2);
       c.lineWidth = Lw(0.13); c.beginPath();
       seg(-w / 2, -d1, w / 2, -d1); seg(-w / 2, d2, w / 2, d2);
       seg(-w / 2, -d1, -w / 2, d2); seg(w / 2, -d1, w / 2, d2);
       c.stroke();
-      c.lineWidth = Lw(0.25); c.beginPath();
-      seg(-w / 2, mid - h * 0.12, w * 0.04, mid - h * 0.12);
-      seg(-w * 0.04, mid + h * 0.12, w / 2, mid + h * 0.12);
-      c.stroke();
+      c.lineWidth = Lw(0.25);
+      if (panes === 2) {
+        c.beginPath();
+        seg(-w / 2, mid - h * 0.12, w * 0.04, mid - h * 0.12);
+        seg(-w * 0.04, mid + h * 0.12, w / 2, mid + h * 0.12);
+        c.stroke();
+      } else if (panes === 3) {
+        const pw = w / 3, ov = pw * 0.06, sp = h * 0.12;
+        c.beginPath();
+        seg(-w / 2, mid - sp, -w / 2 + pw + ov, mid - sp);
+        seg(-w / 2 + pw - ov, mid, -w / 2 + pw * 2 + ov, mid);
+        seg(-w / 2 + pw * 2 - ov, mid + sp, w / 2, mid + sp);
+        c.stroke();
+      } else {
+        const pw = w / 4, ov = pw * 0.08, sp = h * 0.12;
+        c.beginPath();
+        seg(-w / 2, mid - sp, -w / 2 + pw + ov, mid - sp);
+        seg(-w / 2 + pw - ov, mid + sp, w * 0.04, mid + sp);
+        seg(-w * 0.04, mid + sp, w / 2 - pw + ov, mid + sp);
+        seg(w / 2 - pw - ov, mid - sp, w / 2, mid - sp);
+        c.stroke();
+        c.lineWidth = Lw(0.13); c.beginPath(); seg(0, mid + sp - h * 0.08, 0, mid + sp + h * 0.08); c.stroke();
+      }
       break;
     }
     case 'column': {
