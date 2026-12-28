@@ -244,11 +244,14 @@ window.drawSymbolShape = function (c, e, g) {
         seg(-w * 0.04, mid + h * 0.15, w / 2, mid + h * 0.15);
         c.stroke();
       } else if (panes === 3) {
-        const pw = w / 3, ov = pw * 0.06, sp = h * 0.15;
+        const pw = w / 3, ov = pw * 0.06;
+        const lw = Lw(0.35);
+        let y0 = -d1 + lw / 2, y2 = d2 - lw / 2;
+        if (y2 - y0 < lw * 2) { y0 = mid - lw; y2 = mid + lw; }
         c.beginPath();
-        seg(-w / 2, mid - sp, -w / 2 + pw + ov, mid - sp);
+        seg(-w / 2, y0, -w / 2 + pw + ov, y0);
         seg(-w / 2 + pw - ov, mid, -w / 2 + pw * 2 + ov, mid);
-        seg(-w / 2 + pw * 2 - ov, mid + sp, w / 2, mid + sp);
+        seg(-w / 2 + pw * 2 - ov, y2, w / 2, y2);
         c.stroke();
       } else {
         const pw = w / 4, ov = pw * 0.08, sp = h * 0.15;
@@ -299,7 +302,7 @@ window.drawSymbolShape = function (c, e, g) {
         seg(-w * 0.04, mid + h * 0.12, w / 2, mid + h * 0.12);
         c.stroke();
       } else if (panes === 3) {
-        const pw = w / 3, ov = pw * 0.06, sp = h * 0.12;
+        const pw = w / 3, ov = pw * 0.06, sp = h * 0.3;
         c.beginPath();
         seg(-w / 2, mid - sp, -w / 2 + pw + ov, mid - sp);
         seg(-w / 2 + pw - ov, mid, -w / 2 + pw * 2 + ov, mid);
