@@ -802,6 +802,7 @@ function buildSym(p) {
     return e;
   }
   if (isOpening(d) && st.entry) e.entry = true;
+  if ((P.kind === 'slide' || P.kind === 'window') && P.panes && P.panes !== 2) e.panes = P.panes;
   if (d.column) {
     if (P.attached && st.colFit && P.d1 + P.d2 > 0) {
       e.fit = true; e.d1 = P.d1; e.d2 = P.d2; e.w = P.d1 + P.d2;
@@ -1621,7 +1622,7 @@ function setTool(t, kind) {
   if (t === 'sym') {
     const d = SYM[kind];
     const keepLock = wasSym && d.wall ? st.place.lockId : null;   // 同じ壁に続けて別の記号を付けられる
-    Object.assign(st.place, { kind, rotUser: 0, rot: 0, flip: false, label: d.label || '', w: d.w || 0, lockId: keepLock, hover: null, t1: null, span: null, count: 1 });
+    Object.assign(st.place, { kind, rotUser: 0, rot: 0, flip: false, label: d.label || '', w: d.w || 0, lockId: keepLock, hover: null, t1: null, span: null, count: 1, panes: 2 });
   } else st.place.lockId = null;
   if (t !== 'select') selectOnly(null);
   showTab('props');
@@ -2472,6 +2473,10 @@ function refreshProps() {
       if (st.place.kind === 'switch') box.append(el('div', { class: 'empty' }, 'スイッチは 3 個まで縦に 1 列、4 個からは 2 列（2個用ボックス）で並べます'));
     }
     if (isOpening(d)) box.append(row('出入り口', el('input', { type: 'checkbox', checked: st.entry, title: '開口の中央に出入り口の印を付ける', onchange: ev => { st.entry = ev.target.checked; render(); } })));
+    if (st.place.kind === 'slide' || st.place.kind === 'window') {
+      const PANES = { 2: '2枚', 3: '3枚', 4: '4枚' };
+      box.append(row('枚数', selectBox(PANES, String(st.place.panes || 2), v => { st.place.panes = +v; render(); })));
+    }
     if (d.column) {
       box.append(row('壁厚に合わせる', el('input', { type: 'checkbox', checked: st.colFit, onchange: ev => { st.colFit = ev.target.checked; render(); } })));
       box.append(row('寸法 mm', numBox(st.colSize, v => { st.colSize = v; render(); }, { step: 5, min: 30 })));
@@ -2602,6 +2607,12 @@ function refreshProps() {
       }
       if (d.wallMark) box.append(row('壁付き', el('input', { type: 'checkbox', checked: !!e.wallMark, onchange: ev => set('wallMark', ev.target.checked || undefined) })));
       if (isOpening(d)) box.append(row('出入り口', el('input', { type: 'checkbox', checked: !!e.entry, onchange: ev => set('entry', ev.target.checked || undefined) })));
+      if (e.kind === 'slide' || e.kind === 'window') {
+        const PANES = { 2: '2枚', 3: '3枚', 4: '4枚' };
+        box.append(row('枚数', selectBox(PANES, String(e.panes || 2), v => {
+          pushUndo(); const n = +v; if (n === 2) delete e.panes; else e.panes = n; changed();
+        })));
+      }
       if (d.column) {
         box.append(row('幅 mm', numBox(e.w, v => { pushUndo(); e.w = v; e.fit = false; changed(); }, { step: 5, min: 30 })));
         box.append(row('奥行 mm', numBox((e.d1 || 0) + (e.d2 || 0), v => { pushUndo(); e.d1 = e.d2 = v / 2; e.fit = false; changed(); }, { step: 5, min: 30 })));
