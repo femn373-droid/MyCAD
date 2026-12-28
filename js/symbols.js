@@ -245,9 +245,9 @@ window.drawSymbolShape = function (c, e, g) {
         c.stroke();
       } else if (panes === 3) {
         const pw = w / 3, ov = pw * 0.06;
-        const lw = Lw(0.35);
+        let lw = Lw(0.25); c.lineWidth = lw;
         let y0 = -d1 + lw / 2, y2 = d2 - lw / 2;
-        if (y2 - y0 < lw * 2) { y0 = mid - lw; y2 = mid + lw; }
+        if (y2 - y0 < lw * 2) { lw = (d1 + d2) / 4; c.lineWidth = lw; y0 = -d1 + lw / 2; y2 = d2 - lw / 2; }
         c.beginPath();
         seg(-w / 2, y0, -w / 2 + pw + ov, y0);
         seg(-w / 2 + pw - ov, mid, -w / 2 + pw * 2 + ov, mid);
@@ -303,6 +303,7 @@ window.drawSymbolShape = function (c, e, g) {
         c.stroke();
       } else if (panes === 3) {
         const pw = w / 3, ov = pw * 0.06, sp = h * 0.3;
+        c.lineWidth = Lw(0.18);
         c.beginPath();
         seg(-w / 2, mid - sp, -w / 2 + pw + ov, mid - sp);
         seg(-w / 2 + pw - ov, mid, -w / 2 + pw * 2 + ov, mid);
