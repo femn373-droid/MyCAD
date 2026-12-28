@@ -2150,6 +2150,8 @@ function toggle(name) {
 function updateToolUI() {
   document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === st.tool));
   document.querySelectorAll('.pal button').forEach(b => b.classList.toggle('active', st.tool === 'sym' && b.dataset.kind === st.place.kind));
+  const activeGroup = st.tool === 'sym' && SYM[st.place.kind] ? (SYM[st.place.kind].group || (SYM[st.place.kind].cat === 'arch' ? '建物' : '電気')) : null;
+  document.querySelectorAll('#palette .pal-hdr').forEach(b => b.classList.toggle('has-active', b.dataset.group === activeGroup && b.getAttribute('aria-expanded') === 'false'));
   $('#osnapBtn').classList.toggle('on', st.osnap);
   $('#gsnapBtn').classList.toggle('on', st.gsnap);
   $('#orthoBtn').classList.toggle('on', st.ortho);
@@ -2973,13 +2975,28 @@ function symIcon(kind) {
 function buildPalette() {
   const pal = $('#palette');
   pal.textContent = '';
+  const saved = (() => { try { return JSON.parse(localStorage.getItem('mycad.palette.open') || '{}'); } catch { return {}; } })();
   const groups = {};
   for (const [kind, d] of Object.entries(SYM)) {
     if (d.hidden) continue;
     const gname = d.group || (d.cat === 'arch' ? '建物' : '電気');
-    if (!groups[gname]) { groups[gname] = el('div', { class: 'pal' }); pal.append(el('h3', {}, gname), groups[gname]); }
+    if (!groups[gname]) {
+      const open = !!saved[gname];
+      const grid = el('div', { class: 'pal', 'data-group': gname });
+      if (!open) grid.style.display = 'none';
+      const hdr = el('button', { type: 'button', class: 'pal-hdr', 'aria-expanded': String(open), 'data-group': gname,
+        onclick() { const g = pal.querySelector(`.pal[data-group="${gname}"]`); const show = g.style.display === 'none'; g.style.display = show ? '' : 'none'; this.setAttribute('aria-expanded', String(show)); savePaletteState(); updateToolUI(); } },
+        el('span', { class: 'pal-arrow' }), gname);
+      pal.append(hdr, grid);
+      groups[gname] = grid;
+    }
     groups[gname].append(el('button', { type: 'button', title: d.name, 'data-kind': kind, onclick: () => setTool('sym', kind) }, symIcon(kind), el('span', {}, d.name)));
   }
+}
+function savePaletteState() {
+  const o = {};
+  document.querySelectorAll('#palette .pal-hdr').forEach(b => { if (b.getAttribute('aria-expanded') === 'true') o[b.dataset.group] = 1; });
+  try { localStorage.setItem('mycad.palette.open', JSON.stringify(o)); } catch {}
 }
 
 /* ---------- 保存・読み込み・印刷 ---------- */
